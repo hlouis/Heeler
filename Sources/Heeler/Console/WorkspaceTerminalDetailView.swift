@@ -133,8 +133,7 @@ struct WorkspaceTerminalDetailView: View {
                     surfaceRetention: entry.surfaceRetention,
                     title: terminal.displayTitle,
                     backTitle: backTitle,
-                    copyablePaneID: console.capabilities(for: terminal.hostID).copiesPaneID
-                        ? terminal.paneID : nil,
+                    copyablePaneID: console.capabilities(for: terminal.hostID).copyablePaneID(terminal.paneID),
                     workspaceDrawer: workspaceDrawer,
                     keyboardHandoff: keyboardHandoff,
                     backReturnsToAgent: false,
@@ -280,11 +279,15 @@ struct WorkspaceTerminalDetailView: View {
             defer { isCreatingTerminal = false }
             do {
                 let created = try await console.createShellTerminal(creationRequest, on: terminal.hostID)
-                guard let target = console.terminals.first(where: {
-                    $0.hostID == terminal.hostID && $0.terminalID == created.terminalID
-                }) else {
+                guard let target = await console.waitForTerminal(created, on: terminal.hostID) else {
                     keyboardHandoff?.cancelShellTerminal()
                     createFailure = String(localized: "The terminal was created, but its Workspace hasn't refreshed yet.")
+                    return
+                }
+                // The user may have gone Back or picked another terminal
+                // while the new one waited to list.
+                guard isSelected() else {
+                    keyboardHandoff?.cancelShellTerminal()
                     return
                 }
                 onSelectTerminal(target)

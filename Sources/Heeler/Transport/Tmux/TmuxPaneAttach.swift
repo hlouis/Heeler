@@ -332,7 +332,7 @@ actor TmuxPaneAttach {
         case .failed(let failure): failure
         case .closed: CancellationError()
         case .exited, .channelEnded:
-            TransportError.malformedResponse(String(localized: "tmux: The control client ended before it attached."))
+            TransportError.malformedResponse(String(localized: "Tmux: The control client ended before it attached."))
         }
     }
 
@@ -352,6 +352,9 @@ actor TmuxPaneAttach {
                 try? await client.send(command, tag: tag)
             case .write(let bytes):
                 deliver(bytes)
+            case .end(.moved):
+                finishOutput(isClosing ? .success(()) : .failure(TmuxPaneFeed.End.moved))
+                await client.close()
             case .end(.paneGone), .end(.sessionLeft):
                 // Detach ends the session, and tmux may say so before `%exit`.
                 // That is the close the user asked for, not the Pane going away.
@@ -363,7 +366,7 @@ actor TmuxPaneAttach {
                         ? .success(())
                         : .failure(
                             TransportError.malformedResponse(
-                                String(localized: "tmux: The Pane's screen could not be read."))))
+                                String(localized: "Tmux: The Pane's screen could not be read."))))
                 await client.close()
             }
         }
@@ -583,8 +586,23 @@ actor TmuxPaneAttach {
                 try await client.post(TmuxControlCommand(["send-keys", "-t", pane, key.name]))
             case .paste(let text):
                 try await paste(text)
+            case .reports(let reports):
+                try await sendReports(reports)
             }
         }
+    }
+
+    private static let doesNothing = TmuxControlCommand(["display-message", "-p", ""])
+
+    private func sendReports(_ reports: [TmuxReport]) async throws {
+        let size = feed?.paneSize
+        let bytes = reports.flatMap { report in
+            size.map { report.aimed(columns: $0.columns, rows: $0.rows) } ?? report.bytes
+        }
+        let sendKeys = TmuxControlCommand(["send-keys", "-H", "-t", pane] + bytes.map { String(format: "%02x", $0) })
+        try await client.post(
+            TmuxControlCommand(["if-shell", "-F", "-t", pane, "#{pane_in_mode}", Self.doesNothing.line, sendKeys.line]),
+            replies: 2)
     }
 
     private enum PasteReply {

@@ -100,6 +100,31 @@ actor ScriptedTmuxHost: TmuxHostConnection, ServerKindDetectionConnection {
     private var allProcessesUnavailable = false
     private(set) var processVariableReads: [String] = []
     private(set) var processReadRequests: [HostProcessReader.Request] = []
+    private var ampExchange: (@Sendable (AmpChatRequest, AmpPluginRecord) async throws -> AmpChatReply)?
+    private var ampInstall: (@Sendable (String, Data?) async throws -> Void)?
+    private(set) var ampInstallCalls: [(directory: String, previous: Data?)] = []
+
+    func setAmpHandlers(
+        exchange: (@Sendable (AmpChatRequest, AmpPluginRecord) async throws -> AmpChatReply)? = nil,
+        install: (@Sendable (String, Data?) async throws -> Void)? = nil
+    ) {
+        ampExchange = exchange
+        ampInstall = install
+    }
+
+    func exchangeAmpChat(_ request: AmpChatRequest, record: AmpPluginRecord) async throws -> AmpChatReply {
+        guard let ampExchange else { throw AmpChatProblem.unreachable }
+        return try await ampExchange(request, record)
+    }
+
+    func installAmpChatPlugin(in directory: String, replacing previous: Data?) async throws {
+        ampInstallCalls.append((directory, previous))
+        if let ampInstall {
+            try await ampInstall(directory, previous)
+            return
+        }
+        throw AmpChatProblem.unreachable
+    }
 
     /// Everything that happened, in order.
     private(set) var log: [String] = []
@@ -1488,6 +1513,16 @@ actor ScriptedTmuxHost: TmuxHostConnection, ServerKindDetectionConnection {
             return try await host.onOpenDial(id) { try await $0.readProcesses(request) }
         }
 
+        func exchangeAmpChat(_ request: AmpChatRequest, record: AmpPluginRecord) async throws -> AmpChatReply {
+            try await requireConnected()
+            return try await host.onOpenDial(id) { try await $0.exchangeAmpChat(request, record: record) }
+        }
+
+        func installAmpChatPlugin(in directory: String, replacing previous: Data?) async throws {
+            try await requireConnected()
+            try await host.onOpenDial(id) { try await $0.installAmpChatPlugin(in: directory, replacing: previous) }
+        }
+
         func runHostHelperScript(_ script: HostHelperScript) async throws -> GitExecResult {
             try await requireConnected()
             return try await host.onOpenDial(id) { try await $0.runHostHelperScript(script) }
@@ -2046,6 +2081,19 @@ actor ScriptedTmuxHost: TmuxHostConnection, ServerKindDetectionConnection {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// A named Agent captures tmux's launch receipt before it records the name.
+    static func namedLaunchLine(in body: String) -> String? {
+        let prefix = "made=$("
+        let suffix = #") || exit "$?""#
+        guard let line = body.split(separator: "\n").first(where: { $0.hasPrefix(prefix) && $0.hasSuffix(suffix) }) else { return nil }
+        return String(line.dropFirst(prefix.count).dropLast(suffix.count))
+    }
+
+    static func launchLine(in body: String) -> String? {
+        namedLaunchLine(in: body)
+            ?? body.split(separator: "\n").first { $0.hasPrefix("exec ") }.map(String.init)
+    }
+
     /// One `TmuxLaunch` script against the server named in it. With `-N` and no
     /// server, tmux exits. Without `-N`, only `new-session` starts one. The
     /// login wrapper is undone first, the way the probe's answer reads its body.
@@ -2057,8 +2105,8 @@ actor ScriptedTmuxHost: TmuxHostConnection, ServerKindDetectionConnection {
         let captureSuffix = ") || exit \"$?\""
         let commandLine: String
         let filtersEnvironmentOnHost: Bool
-        if let execLine = body.split(separator: "\n").first(where: { $0.hasPrefix("exec ") }) {
-            commandLine = String(execLine)
+        if let launch = Self.launchLine(in: body) {
+            commandLine = launch
             filtersEnvironmentOnHost = false
         } else if let capturedLine = body.split(separator: "\n").first(where: {
             $0.hasPrefix(capturePrefix) && $0.hasSuffix(captureSuffix)
@@ -2456,7 +2504,7 @@ actor ScriptedTmuxHost: TmuxHostConnection, ServerKindDetectionConnection {
 
     /// The script tmux runs. A Linux start stores it in `__heeler_tmux_start`
     /// as one single-quoted word, with each quote written `'\\''`.
-    private static func commandBody(_ script: String) -> String {
+    static func commandBody(_ script: String) -> String {
         let marker = "__heeler_tmux_start="
         guard let start = script.range(of: marker) else { return script }
         var index = start.upperBound

@@ -551,33 +551,22 @@ final class HostStore {
         consoleHosts
     }
 
-    /// Whether Rex Servers are all that is on: Hosts lists them, and Usage and
-    /// Settings' Agents & Accounts have no Host to read (ADR 0049).
-    var hasOnlyRexServersOn: Bool {
-        integratedHosts.isEmpty && hosts.contains { $0.serverKind == .rex }
-    }
-
-    /// A Host waiting for its Server Kind stays out of Live Activities, and so
-    /// does a Rex Host, whose Agents notify nothing (ADR 0054). Whether a herdr-core or tmux
-    /// Host may show one is its registration's call, see `LiveActivityGate`.
     func supportsLiveActivities(for id: Host.ID) -> Bool {
         switch hosts.first(where: { $0.id == id })?.serverKind {
-        case .herdrTUI, .herdrCore, .tmux: true
-        case .rex, .unconfirmed, nil: false
+        case .herdrTUI, .herdrCore, .tmux, .rex: true
+        case .unconfirmed, nil: false
         }
     }
 
-    /// Removes the Host, its stored password, and the device's consent to
-    /// read its Claude Code limits.
+    /// Removes the Host, its stored password, and the device's Usage choices
+    /// for it.
     func remove(_ id: Host.ID) throws {
         try ensureCatalogIsWritable()
         guard let index = hosts.firstIndex(where: { $0.id == id }) else {
             throw HostStoreError.unknownHost
         }
         try secrets.removeSecret(account: Self.passwordAccount(for: id))
-        defaults?.removeObject(forKey: AgentUsageStore.claudeLimitsPreferenceKey(for: id))
-        defaults?.removeObject(forKey: AgentUsageStore.codexLimitsPreferenceKey(for: id))
-        defaults?.removeObject(forKey: AgentUsageStore.agyLimitsPreferenceKey(for: id))
+        if let defaults { AgentUsageSettings.removeChoice(for: id, in: defaults) }
         hosts.remove(at: index)
         labelServers()
         if let own = KindCatalog.allCases.first(where: { holds(id, in: $0) }) {

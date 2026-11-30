@@ -1,5 +1,6 @@
 import Observation
 import SwiftUI
+import UIKit
 
 /// The stores every window shares, and the app-wide wiring between them.
 ///
@@ -71,7 +72,9 @@ final class HeelerAppModel {
             chatCache: FileChatTranscriptCache(), hostFileCache: HostFileCache(),
             usageWidgets: AgentUsageWidgetPublisher(),
             gitHubCache: FileGitHubListCache(),
-            coreHostMemory: HerdrCoreHostMemory(defaults: .standard),
+            coreHostMemory: HerdrCoreHostMemory(
+                defaults: .standard,
+                saveDebounce: HerdrCoreHostMemory.defaultSaveDebounce),
             harnessEdits: HarnessConfigEditStore(defaults: .standard),
             pendingTitleRenames: PendingAgentTitleRenameStore(defaults: .standard)),
         overlayNetworks: OverlayNetworkStore = OverlayNetworkStore(),
@@ -106,7 +109,7 @@ final class HeelerAppModel {
             transports: console,
             deviceToken: { [weak pushRegistration] in pushRegistration?.deviceToken },
             relayBaseURL: { [weak relaySettings] in relaySettings?.relayURL },
-            ceremony: NotificationRegistrationCeremony(gate: registrationGate))
+            ceremony: NotificationRegistrationCeremony(gate: registrationGate), rexBannerDefaults: .standard)
         self.notificationPreferences = notificationPreferences
         notificationPreferences.followSeenMarks(of: console)
         // What each Host holds is read over the Console's connection as it
@@ -139,13 +142,22 @@ final class HeelerAppModel {
             noteRexSocket: { [weak hostStore] id, socket in try? hostStore?.noteRexSocket(socket, for: id) })
         // The in-app foreground banner (#77): presented-Agent suppression
         // reads the key window's Agent at fire time; the preference gate
-        // reads each Host's confirmed notify flags and fails closed on
-        // unknowns.
-        bannerStore = AgentNotificationBannerStore(
+        // reads the device's opt-in for Rex and the Host's confirmed notify
+        // flags for remote delivery.
+        let bannerStore = AgentNotificationBannerStore(
             presentedAgent: { [weak sceneDirectory] in sceneDirectory?.keyScenePresentedAgent },
             triggers: { [weak notificationPreferences] in
-                notificationPreferences?.confirmedTriggers(for: $0)
+                notificationPreferences?.confirmedTriggers(for: $0) ?? notificationPreferences?.rexBannerTriggers(for: $0)
+            },
+            rexRecipient: { [weak console] in console?.rexBannerRecipient(for: $0) },
+            verifyRexRecipient: { [weak console] id, captured in
+                await console?.verifyRexBannerRecipient(captured, for: id) == true
             })
+        self.bannerStore = bannerStore
+        notificationPreferences.onRexBannersChanged = { [weak console, weak bannerStore] id in
+            guard let console else { return }
+            bannerStore?.rexPreferencesDidChange(for: id, agents: console.agents)
+        }
         // One Live Activity per Host: the Console Agent list is the source
         // of truth while foregrounded; the plugin takes over over APNs
         // after the app suspends. Fail closed on a missing opt-in, key, or
@@ -177,11 +189,8 @@ final class HeelerAppModel {
             },
             registrationGate: { [weak hostStore, weak notificationPreferences] id in
                 switch hostStore?.hosts.first(where: { $0.id == id })?.serverKind {
-                case .herdrCore, .tmux:
+                case .herdrCore, .tmux, .rex:
                     return notificationPreferences?.liveActivityGate(forCoreHost: id) ?? .unknown
-                // A Rex Host registers nothing (ADR 0049).
-                case .rex:
-                    return .closed
                 case .herdrTUI, .unconfirmed, nil:
                     return .open
                 }
@@ -226,12 +235,12 @@ final class HeelerAppModel {
         // The banner store diffs the Agent list for foreground Blocked/Done
         // transitions (#77); both it and the Live Activities take the
         // current list as their baseline before the Hosts connect.
+        bannerStore.setRexForeground(UIApplication.shared.applicationState == .active, agents: console.agents)
         bannerStore.agentsDidChange(console.agents)
         liveActivities.agentsDidChange(console.agents)
 
         Task {
-            console.setHosts(hostStore.hosts, hostsOutOfSight: hostStore.hostsOutOfSight)
-            notificationPreferences.setHosts(hostStore.hosts)
+            notificationPreferences.setHosts(hostStore.hosts, rexKernels: console.hostCoreKernels)
             await console.resume()
         }
         // Only a real suspension moves the connections: a backgrounding the
@@ -264,16 +273,38 @@ final class HeelerAppModel {
                 checkRoutes: { await routeUpgrader.check() }
             ).run()
         }
-        Task { [console] in
-            for await _ in NetworkPathChanges.stream() {
-                // A change arrives as a burst of path updates; settle briefly
-                // then probe live links and check direct route upgrades together.
-                try? await Task.sleep(for: Self.networkPathSettleDelay)
-                async let revalidation: Void = console.networkPathDidChange()
-                async let upgrade: Void = routeUpgrader.check()
-                _ = await (revalidation, upgrade)
+        Task { [console, overlayNetworks] in
+            var settleTask: Task<Void, Never>?
+            var wasUnsatisfied = false
+            for await signature in NetworkPathChanges.stream() {
+                settleTask?.cancel()
+                settleTask = nil
+                guard signature.isSatisfied else {
+                    wasUnsatisfied = true
+                    await console.networkPathDidChange(isSatisfied: false)
+                    continue
+                }
+                let returningOnline = wasUnsatisfied
+                wasUnsatisfied = false
+                settleTask = Task {
+                    if !returningOnline {
+                        do { try await Task.sleep(for: Self.networkPathSettleDelay) } catch { return }
+                    }
+                    guard !Task.isCancelled else { return }
+                    await overlayNetworks.handleNetworkPathChange()
+                    guard !Task.isCancelled else { return }
+                    async let revalidation: Void = console.networkPathDidChange(isSatisfied: true)
+                    async let upgrade: Void = routeUpgrader.check()
+                    _ = await (revalidation, upgrade)
+                }
             }
+            settleTask?.cancel()
         }
+        observers.append(
+            NotificationObserverToken(name: UIApplication.didReceiveMemoryWarningNotification) { [weak console] in
+                console?.handleMemoryWarning()
+            }
+        )
         Task { await pushRegistration.refresh() }
         // Existing installs' Notification Keys predate the app-group
         // mirror; refresh it off the main actor before a locked widget
@@ -298,6 +329,7 @@ final class HeelerAppModel {
 
     /// The app's aggregate scene phase: active while any window is.
     func scenePhaseDidChange(_ phase: ScenePhase) {
+        bannerStore.setRexForeground(phase == .active, agents: console.agents)
         switch phase {
         case .active:
             activity.didBecomeActive()
@@ -306,6 +338,7 @@ final class HeelerAppModel {
             // app while we were backgrounded.
             Task { await pushRegistration.refresh() }
         case .background:
+            console.flushCoreHostMemory()
             activity.didEnterBackground()
             // Heeler has no audio background mode; what was heard is sent.
             voiceInput.stopRecording()
@@ -352,7 +385,7 @@ final class HeelerAppModel {
             guard let self else { return }
             liveActivityHosts.publish(hosts)
             console.setHosts(hosts, hostsOutOfSight: hostStore.hostsOutOfSight)
-            notificationPreferences.setHosts(hosts)
+            notificationPreferences.setHosts(hosts, rexKernels: console.hostCoreKernels)
             liveActivities.layoutsDidChange()
             hostUpdates.catalogDidChange()
         }
@@ -363,6 +396,9 @@ final class HeelerAppModel {
             let arrived = new.subtracting(old)
             guard !arrived.isEmpty else { return }
             Task { await hostUpdates.hostsDidConnect(Array(arrived)) }
+        }
+        observe({ console.hostCoreKernels }) { kernels in
+            notificationPreferences.updateRexBannerHosts(hostStore.hosts, kernels: kernels)
         }
         observe({ console.agents }) { [weak self] agents in
             self?.bannerStore.agentsDidChange(agents)
@@ -431,12 +467,11 @@ final class HeelerAppModel {
 private final class StoreChangeObserver<Value: Equatable> {
     private let read: @MainActor () -> Value
     private let onChange: @MainActor (Value, Value) -> Void
-    private var lastValue: Value
+    private var lastValue: Value?
 
     init(read: @escaping @MainActor () -> Value, onChange: @escaping @MainActor (Value, Value) -> Void) {
         self.read = read
         self.onChange = onChange
-        lastValue = read()
         track()
     }
 
@@ -446,9 +481,34 @@ private final class StoreChangeObserver<Value: Equatable> {
         } onChange: { [weak self] in
             Task { @MainActor in self?.track() }
         }
-        guard value != lastValue else { return }
-        let old = lastValue
+        guard let old = lastValue else {
+            lastValue = value
+            return
+        }
+        guard value != old else { return }
         lastValue = value
         onChange(old, value)
+    }
+}
+
+private final class NotificationObserverToken {
+    private let center: NotificationCenter
+    private let token: any NSObjectProtocol
+
+    init(
+        center: NotificationCenter = .default,
+        name: Notification.Name,
+        onReceive: @escaping @MainActor @Sendable () -> Void
+    ) {
+        self.center = center
+        token = center.addObserver(forName: name, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                onReceive()
+            }
+        }
+    }
+
+    deinit {
+        center.removeObserver(token)
     }
 }
