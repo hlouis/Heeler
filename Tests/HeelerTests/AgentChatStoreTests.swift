@@ -522,6 +522,35 @@ struct AgentChatStoreTests {
         #expect(Self.ids(fixture.store) == NumberedChatReducer.ids(0..<3))
     }
 
+    /// The Console can end a Chat on screen and make another in its place.
+    /// Only an appear followed a Chat, so the new one never read and Chat
+    /// stayed loading.
+    @Test func aChatThatReplacedTheOneOnScreenReads() async throws {
+        let viewer = UUID()
+        let replaced = Fixture(session: Self.first)
+        replaced.store.show(viewer)
+        replaced.store.end()
+        let next = Fixture(session: Self.first)
+        defer { next.store.end() }
+        await next.files.write(NumberedChatReducer.lines(0..<2), at: Self.path(Self.first))
+        #expect(!next.store.isVisible)
+
+        ChatStageEntry.chatDidChange(to: next.store, viewer: viewer, isOnStage: true)
+
+        #expect(next.store.isVisible)
+        try await Self.waitUntil { Self.ids(next.store) == NumberedChatReducer.ids(0..<2) }
+    }
+
+    @Test func aChatThatReplacedOneOffScreenWaitsForAnAppear() {
+        let next = Fixture(session: Self.first)
+        defer { next.store.end() }
+
+        ChatStageEntry.chatDidChange(to: next.store, viewer: UUID(), isOnStage: false)
+        ChatStageEntry.chatDidChange(to: nil, viewer: UUID(), isOnStage: true)
+
+        #expect(!next.store.isVisible)
+    }
+
     /// Antigravity CLI's Stop ends a turn's commands only once a read that
     /// reached the transcript's end began after herdr reported that turn
     /// starting. One begun before can show the turn before, which a prompt
@@ -1843,7 +1872,7 @@ struct AgentChatStoreTests {
             await fixture.files.write(NumberedChatReducer.lines(0..<30), at: Self.path(Self.first))
             await fixture.store.step()
             let shown = Self.ids(fixture.store).count
-            await fixture.files.failNext(.read, path: Self.path(Self.first), with: TransportError.hostFileTimedOut)
+            await fixture.files.failNext(.read, path: Self.path(Self.first), with: TransportError.channelFailed(detail: "read"))
             fixture.store.loadOlder()
             await fixture.store.step()
             guard case .failed = fixture.store.conversation.older else {
@@ -2454,6 +2483,113 @@ struct AgentChatStoreTests {
         await fixture.store.step()
 
         #expect(fixture.store.sendStatuses[id] == .abandoned)
+    }
+
+    @Test func aSendBeforeAnySessionIsReadBackToInTheFirstConversation() async throws {
+        let fixture = Fixture(session: nil, limits: Self.searchLimits)
+        Self.showWithoutLoop(fixture.store)
+        await fixture.store.step()
+        let id = UUID()
+        fixture.store.updateSends([Self.sent(id, "hello ", delivered: false)])
+        fixture.store.updateSends([Self.sent(id, "hello ")])
+        await fixture.files.write(
+            NumberedChatReducer.prompt("hello") + NumberedChatReducer.lines(0..<40), at: Self.path(Self.first))
+
+        await fixture.server.set(Self.agent(session: Self.first))
+        fixture.store.agentDidChange(Self.agent(session: Self.first))
+        await fixture.store.step()
+
+        #expect((fixture.store.conversation.windowStart ?? 0) > 0)
+
+        var steps = 0
+        while fixture.store.sendStatuses[id] != .recorded, steps < 100 {
+            await fixture.store.step()
+            steps += 1
+        }
+
+        #expect(fixture.store.sendStatuses[id] == .recorded)
+        #expect(Self.ids(fixture.store).first == "p-0")
+    }
+
+    @Test func aSendBeforeAnySessionGoesOverdueInTheFirstConversation() async throws {
+        let fixture = Fixture(session: nil)
+        await fixture.store.step()
+        let id = UUID()
+        fixture.store.updateSends([Self.sent(id, "lost ", delivered: false)])
+        fixture.store.updateSends([Self.sent(id, "lost ")])
+        fixture.advance(30)
+        await fixture.files.write(NumberedChatReducer.lines(0..<2), at: Self.path(Self.first))
+
+        await fixture.server.set(Self.agent(session: Self.first))
+        fixture.store.agentDidChange(Self.agent(session: Self.first))
+        await fixture.store.step()
+
+        #expect(fixture.store.conversation.phase == .following(path: Self.path(Self.first)))
+        #expect(fixture.store.sendStatuses[id] == .awaiting)
+
+        fixture.advance(10)
+        await fixture.store.step()
+
+        #expect(fixture.store.sendStatuses[id] == .overdue)
+    }
+
+    @Test func aSendTheFirstConversationAdoptedStaysWithItWhenChatMovesOn() async throws {
+        let fixture = Fixture(session: nil)
+        await fixture.store.step()
+        let id = UUID()
+        fixture.store.updateSends([Self.sent(id, "lost ", delivered: false)])
+        fixture.store.updateSends([Self.sent(id, "lost ")])
+        await fixture.files.write(NumberedChatReducer.lines(0..<2), at: Self.path(Self.first))
+        await fixture.files.write(NumberedChatReducer.lines(5..<6), at: Self.path(Self.second))
+        await fixture.server.set(Self.agent(session: Self.first))
+        fixture.store.agentDidChange(Self.agent(session: Self.first))
+        await fixture.store.step()
+        fixture.advance(10)
+        await fixture.store.step()
+
+        #expect(fixture.store.sendStatuses[id] == .overdue)
+
+        await fixture.server.set(Self.agent(session: Self.second))
+        fixture.store.agentDidChange(Self.agent(session: Self.second))
+        await fixture.store.step()
+
+        #expect(fixture.store.conversation.phase == .following(path: Self.path(Self.second)))
+        #expect(fixture.store.sendStatuses[id] == .abandoned)
+    }
+
+    @Test(arguments: [false, true])
+    func aSendIsReadBackToAsFarAsTheLimitAndNoFurther(pastTheLimit: Bool) async throws {
+        #expect(TranscriptFollower.Limits().sendReadBack == 32 << 20)
+        let path = Self.path(Self.first)
+        let transcript = NumberedChatReducer.prompt("hello") + NumberedChatReducer.lines(0..<40)
+        let probe = VirtualHostFiles()
+        await probe.write(transcript, at: path)
+        var tail = TranscriptFollower(path: path, limits: Self.searchLimits)
+        _ = try await tail.open(probe.hostFiles())
+        let windowStart = try #require(tail.windowStart)
+        var limits = Self.searchLimits
+        limits.sendReadBack = Int(windowStart) - (pastTheLimit ? 1 : 0)
+        let fixture = Fixture(session: Self.first, limits: limits)
+        Self.showWithoutLoop(fixture.store)
+        await fixture.files.write(transcript, at: path)
+        let id = UUID()
+        fixture.store.updateSends([Self.sent(id, "hello ", delivered: false)])
+        fixture.store.updateSends([Self.sent(id, "hello ")])
+
+        await fixture.store.step()
+
+        #expect(fixture.store.conversation.windowStart == windowStart)
+
+        var steps = 0
+        while fixture.store.conversation.older == .loading, steps < 100 {
+            await fixture.store.step()
+            steps += 1
+        }
+        fixture.advance(10)
+        await fixture.store.step()
+
+        #expect(fixture.store.sendStatuses[id] == (pastTheLimit ? AgentChatStore.SendStatus.overdue : .recorded))
+        #expect(Self.ids(fixture.store).contains("p-0") == !pastTheLimit)
     }
 
     @Test func aMessageFirstSeenDeliveredGetsNoEcho() async throws {
@@ -5167,7 +5303,7 @@ struct AgentChatStoreTests {
         let fixture = Fixture(session: Self.first)
         await fixture.files.write(NumberedChatReducer.lines(0..<4), at: Self.path(Self.first))
 
-        let prefetched = await fixture.store.prefetch()
+        let prefetched = await fixture.store.prefetch(warmTimeline: true)
 
         #expect(prefetched)
         #expect(fixture.store.timeline.state.isReady)

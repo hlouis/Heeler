@@ -293,6 +293,19 @@ struct AgentChatSurfaceView: View {
             .onDisappear { preview.discard() }
     }
 
+    /// Hides the Chat in place once the router says Chat left.
+    private func watchStageExit() {
+        stageExit?.cancel()
+        stageExit = ChatStageExit.watch(isOnStage: isOnStage) { [chat, viewerID, composer] in
+            isHoldingTopJump = false
+            chat?.hide(viewerID)
+            composer.voice.composerDidLeaveScreen()
+            answerSwitch(false)
+            cancelCheckAgain()
+            stageExit = nil
+        }
+    }
+
     private var lifecycleSurface: some View {
         chatSurface
         .wearsTheme(themeColors)
@@ -317,14 +330,7 @@ struct AgentChatSurfaceView: View {
                     on: agent.hostID, title: String(localized: "Couldn't Close Agent")))
             // SwiftUI also hands out disappears nobody caused; the router
             // says whether Chat really left.
-            stageExit?.cancel()
-            stageExit = ChatStageExit.watch(isOnStage: isOnStage) { [chat, viewerID, composer] in
-                isHoldingTopJump = false
-                chat?.hide(viewerID)
-                composer.voice.composerDidLeaveScreen()
-                answerSwitch(false)
-                cancelCheckAgain()
-            }
+            watchStageExit()
         }
         .onChange(of: timelineFeed, initial: true) { _, feed in
             let span = PerfTrace.begin("chat.surface.feed")
@@ -355,9 +361,11 @@ struct AgentChatSurfaceView: View {
         .onChange(of: composer.composedDraft) { _, draft in
             chat?.draftDidChange(to: draft)
         }
-        .onChange(of: chat.map(ObjectIdentifier.init)) { previous, current in
-            guard previous == nil, current != nil, isOnStage() else { return }
-            chat?.show(viewerID)
+        .onChange(of: chat.map(ObjectIdentifier.init)) {
+            ChatStageEntry.chatDidChange(to: chat, viewer: viewerID, isOnStage: isOnStage())
+            // A wait after a disappear holds the Chat it began with, so it
+            // would hide only the ended one and leave this one reading.
+            if stageExit != nil { watchStageExit() }
         }
         // The writer's lock can become readable after Chat has loaded the
         // session. Bind when its displayed draft owner becomes available.
@@ -415,6 +423,15 @@ struct AgentChatSurfaceView: View {
 
     private var isBoundAntigravity: Bool {
         program == .agy && console.capabilities(for: agent.hostID).requiresBoundAntigravity
+    }
+
+    private var isCheckingAntigravityConversation: Bool {
+        chat != nil && isBoundAntigravity && console.awaitsAntigravityCheck(agent.id)
+    }
+
+    private var headerStatusTitle: String? {
+        if let recovery = console.connectionRecoveryTitle(for: agent.hostID) { return recovery }
+        return isCheckingAntigravityConversation ? String(localized: "Checking conversation…") : nil
     }
 
     private var showsChatInput: Bool {
@@ -514,7 +531,7 @@ struct AgentChatSurfaceView: View {
                     actions: backHeaderActions,
                     surfaceSwitch: terminalSurfaceSwitch,
                     title: AgentDetailHeaderTitle(agent),
-                    statusTitle: console.connectionRecoveryTitle(for: agent.hostID),
+                    statusTitle: headerStatusTitle,
                     sessionSettings: sessionSettings,
                     sessionControls: sessionControls,
                     controlPlacement: headerControlPlacement)
@@ -689,6 +706,15 @@ struct AgentChatSurfaceView: View {
 
     @ViewBuilder
     private var placeholder: some View {
+        if chat?.isReadingSavedCopy == true, presentation != .timeline {
+            ProgressView()
+        } else {
+            presentationPlaceholder
+        }
+    }
+
+    @ViewBuilder
+    private var presentationPlaceholder: some View {
         switch presentation {
         case .timeline, .readFailed:
             EmptyView()
@@ -840,10 +866,15 @@ struct AgentChatSurfaceView: View {
     }
 
     private var bannerContent: [Banner] {
+        let checking = isCheckingAntigravityConversation
         let lines = ChatBannerLine.lines(
             hostStatus: console.hostStatuses[agent.hostID], conversation: chat?.conversation,
             hasPendingEchoes: !pendingEchoes.isEmpty, launchNotice: chat?.visibleLaunchNotice,
-            departure: console.chatDeparture(of: agent.id))
+            departure: console.chatDeparture(of: agent.id)
+        ).filter { line in
+            guard checking, case .unavailable(.noSession, _) = line else { return true }
+            return false
+        }
         var banners = lines.map { line in
             var banner = Banner(
                 id: line.id, systemImage: line.systemImage, text: line.text, showsProgress: line.showsProgress)
@@ -1223,7 +1254,7 @@ struct AgentChatSurfaceView: View {
             usesVerticalToolbar: usesVerticalToolbar,
             headerSharesBar: headerSharesBar,
             backHeaderTop: backHeaderTop,
-            statusTitle: console.connectionRecoveryTitle(for: agent.hostID),
+            statusTitle: headerStatusTitle,
             sessionSettings: sessionSettings,
             isSessionControlsEnabled: isSessionControlsEnabled,
             switchingSettingRaw: switchingSetting?.rawValue,
@@ -1928,7 +1959,7 @@ struct AgentChatSurfaceView: View {
     /// Chat's Stop: the program's Stop plan, in line with the Agent page's
     /// keys, as typed keys would arrive.
     private var stopInterrupt: AgentComposerInterrupt? {
-        guard program != .amp, !isBoundAntigravity else { return nil }
+        guard program != .amp else { return nil }
         return console.chatInterrupt(
             for: agent, program: program, keepingTo: session.corePin,
             context: stopContext, agentKeys: session.agentKeys,
@@ -1957,7 +1988,7 @@ struct AgentChatSurfaceView: View {
     /// Background Work keeps the Agent Working after its foreground turn
     /// already finished, there is no open foreground turn to place.
     private var stopFollowThrough: (@MainActor () -> ChatStopFollowThrough?)? {
-        guard program == .agy, !isBoundAntigravity, let chat else { return nil }
+        guard program == .agy, let chat else { return nil }
         let composer = composer
         return {
             guard chat.agent.status == .working else { return nil }
@@ -1966,7 +1997,7 @@ struct AgentChatSurfaceView: View {
                     reading: AgyBackgroundTaskStop.Transcript(chat: chat) {
                         ChatComposerEchoes.awaitsRecord(composer.messages, statuses: chat.sendStatuses)
                     },
-                    io: chat.screenIO, mayContinue: { !composer.messages.contains { $0.state == .sending } })
+                    io: chat.stopScreenIO, mayContinue: { !composer.messages.contains { $0.state == .sending } })
             else { return nil }
             return {
                 let notice = await followThrough()
@@ -2562,6 +2593,19 @@ private struct ChatScrollEdgeEffect: View {
             .frame(height: height)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+
+/// Follows the Chat in place when the Console ends one and makes another, as
+/// after a long time away when the Host reconnects, or makes the first only
+/// once its Host is back after a relaunch. Chat otherwise follows only on
+/// appear, so the Chat in place would never read and would stay loading
+/// until Chat appeared again.
+@MainActor
+enum ChatStageEntry {
+    static func chatDidChange(to chat: AgentChatStore?, viewer: UUID, isOnStage: Bool) {
+        guard let chat, isOnStage else { return }
+        chat.show(viewer)
     }
 }
 

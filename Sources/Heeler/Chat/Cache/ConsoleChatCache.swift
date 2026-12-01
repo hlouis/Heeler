@@ -14,6 +14,7 @@ final class ConsoleChatCache {
     /// Each Host's last loaded plugin sidebar snapshot, saved with its
     /// entries so layout fields and sort order do not jump while connecting.
     private(set) var sidebarSnapshots: [Host.ID: AgentRowLayoutSnapshot] = [:]
+    private(set) var restoringHosts: Set<Host.ID> = []
     @ObservationIgnored var onChange: (@MainActor (Host.ID?) -> Void)?
     @ObservationIgnored private let cache: any ChatTranscriptCache
     @ObservationIgnored private let writeDebounce: Duration
@@ -62,6 +63,7 @@ final class ConsoleChatCache {
         for id in hosts.keys where hosts[id] != incoming[id] {
             loads[id]?.cancel()
             loads[id] = nil
+            restoringHosts.remove(id)
             flushPendingDirectoryWrite(for: id)
             if records[id] != nil || structures[id] != nil || sidebarSnapshots[id] != nil {
                 records[id] = nil
@@ -80,6 +82,7 @@ final class ConsoleChatCache {
         }
         for host in changed {
             let revision = revisions[host.id, default: 0]
+            restoringHosts.insert(host.id)
             loads[host.id] = Task { [weak self, cache] in
                 let saved = await cache.loadAgentDirectory(for: host)
                 guard !Task.isCancelled, let self, hosts[host.id] == host,
@@ -95,6 +98,7 @@ final class ConsoleChatCache {
                 if changedLoaded {
                     onChange?(host.id)
                 }
+                restoringHosts.remove(host.id)
             }
         }
     }
@@ -106,7 +110,8 @@ final class ConsoleChatCache {
     /// restore. A load already in flight reads the current trust itself.
     func revalidate(on host: Host) {
         guard hosts[host.id] == host, loads[host.id] == nil else { return }
-        flushPendingDirectoryWrite(for: host.id)
+        debounceTasks.removeValue(forKey: host.id)?.cancel()
+        let pendingWrite = pendingDirectoryContents.removeValue(forKey: host.id)
         let revision = revisions[host.id, default: 0]
         loads[host.id] = Task { [weak self, cache, write = writes[host.id]] in
             await write?.value
@@ -123,6 +128,9 @@ final class ConsoleChatCache {
                 structures[host.id] = nil
                 sidebarSnapshots[host.id] = nil
                 confirmed = confirmed.filter { $0.key.hostID != host.id }
+            } else if let pendingWrite, pendingDirectoryContents[host.id] == nil {
+                pendingDirectoryContents[host.id] = pendingWrite
+                flushPendingDirectoryWrite(for: host.id)
             }
             applyPendingUpdates(on: host)
             if cleared {

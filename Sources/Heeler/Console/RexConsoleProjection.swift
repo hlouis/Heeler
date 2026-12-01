@@ -485,9 +485,8 @@ final class RexConsoleProjection: ConsoleHostProjection {
             RexAgentRule.status(of: details, heldBy: kind) == .unknown
         else { return nil }
         var record = HerdrCoreTerminalRecord(rexTerminal: details, paneID: paneID, chatPick: nil)
-        let arguments = [details.argv0 ?? name] + (details.script.map { [$0] } ?? [])
         record.foreground = HerdrCoreForeground(
-            pid: details.processID, name: name, argv: arguments, cwd: details.directory ?? "")
+            pid: details.processID, name: name, argv: RexAgentRule.arguments(of: details), cwd: details.directory ?? "")
         if let report = RexAgentRule.report(of: details, heldBy: kind) {
             record.reported = true
             record.status = HerdrCoreTerminalStatus(
@@ -636,6 +635,19 @@ final class RexConsoleProjection: ConsoleHostProjection {
         }
     }
 
+    func awaitsForeground(in paneID: String) -> Bool {
+        guard status == .connected, !isAwaitingSnapshot, let address = RexPaneAddress(paneID: paneID) else { return false }
+        return listedDetails(at: address)?.awaitsForeground == true
+    }
+
+    func mayStillHoldAntigravity(_ pid: Int, in paneID: String) -> Bool {
+        guard status == .connected, !isAwaitingSnapshot,
+              let address = RexPaneAddress(paneID: paneID), let details = listedDetails(at: address) else { return false }
+        if details.awaitsForeground { return true }
+        return details.processID == pid && details.status == nil
+            && RexAgentRule.agentKind(in: details) == ChatProgram.agy.rawValue
+    }
+
     /// One exec from the foreground Rex names, then the program's own files.
     /// A program a Rex Host does not bind, or a terminal no longer listed,
     /// cannot tell.
@@ -646,6 +658,11 @@ final class RexConsoleProjection: ConsoleHostProjection {
         else { return .unavailable(chatCannotTell(program)) }
         let unavailable = ChatSessionEvidence.unavailable(chatCannotTell(program))
         let antigravityPID = program == .agy ? antigravityForeground(in: paneID) : nil
+        if program == .agy, antigravityPID == nil, listed.awaitsForeground
+            || (listed.status == nil && RexAgentRule.agentKind(in: listed) == ChatProgram.agy.rawValue)
+        {
+            throw TransportError.cancelled
+        }
         guard program != .agy || antigravityPID != nil else { return unavailable }
         let details = try await detailsWithCurrentForeground(at: address, listed: listed, server: activeServer)
         if program == .agy {
@@ -803,7 +820,8 @@ final class RexConsoleProjection: ConsoleHostProjection {
             processScope: .rex(
                 sessionID: address.sessionID, blockID: address.blockID,
                 foregroundNames: Self.foregroundNames(
-                    details, onWindows: HerdrCoreHostSystem(kernel: kernel) == .windows)))
+                    details, onWindows: HerdrCoreHostSystem(kernel: kernel) == .windows),
+                foregroundArguments: RexAgentRule.arguments(of: details)))
     }
 
     /// What Rex named of a terminal's foreground: its name, and its first
@@ -1594,9 +1612,6 @@ final class RexConsoleProjection: ConsoleHostProjection {
         agentKeys: ChatAgentKeysStore? = nil, followThrough: (@MainActor () -> ChatStopFollowThrough?)? = nil,
         confirmTarget: ChatStopVerification? = nil, live: @escaping @MainActor () -> (any ConsoleHostProjection)?
     ) -> AgentComposerInterrupt? {
-        if program == .agy {
-            return .escape { .failed(String(localized: "Use the Antigravity terminal to stop work.")) }
-        }
         let plan = ChatStopPlan.standard(for: program)
         let address = RexPaneAddress(paneID: paneID)
         let listed = address.flatMap { listedDetails(at: $0) }

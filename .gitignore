@@ -39,9 +39,8 @@ Config/Local.xcconfig
 # Local-only notes and experiments
 .local/
 
-# testloop scratch artifacts; keep concise run reports as repository history
-.testloop/*
-!.testloop/reports/
+# testloop scratch artifacts
+.testloop/
 
 # Agent workspace (research reports, scratch); project skills are shared
 .claude/*
