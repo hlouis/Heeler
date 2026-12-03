@@ -1,4 +1,4 @@
-<!-- Translated from docs/guides/herdr-core.md at 2cd718e0 -->
+<!-- Translated from docs/guides/herdr-core.md at a8f57cae -->
 # 连接 Herdr Core
 
 Herdr 桌面端中的 Agent 归属于 Herdr Core，这是一个独立于 Herdr TUI 的服务端。在同时运行两者的机器上，它们各自是 Heeler 中同一个 Host 的一个 Server。大多数人在 Mac 上搭配 Herdr 桌面端运行 Herdr Core，Heeler 也支持连接 Linux Herdr Core 与[原生 Windows](#native-windows) `herdr-core.exe`。在 macOS 和 Linux 上，Agent Notifications、Live Activity 和 Usage 需要 [Host Helper](#host-helper)。
@@ -191,6 +191,8 @@ macOS 可能会提示 `node` 可在后台运行，并将其列在“登录项”
 **成功的标志是**开关保持开启，且该 Host 的行中没有 **Host Helper:** 提示。此后即使关闭 Heeler，这台设备也会收到 **Blocked**、**Error** 和 **Done** 通知，轻点通知即可打开对应的 Agent。
 
 如果出现 **Host Helper:** 提示，请轻点该 Host，再轻点 **Host Helper**，并对照上表处理对应状态。
+
+每种通知的含义、Live Activity，以及收不到通知时该检查什么，参见[接收 Agent 通知与 Live Activity](notifications.md)。
 
 ### 移除 Helper
 

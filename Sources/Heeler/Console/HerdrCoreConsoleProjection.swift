@@ -622,6 +622,7 @@ final class HerdrCoreConsoleProjection: ConsoleHostProjection {
             rows[record.address]?.isRestarting = record.isRestarting
             rows[record.address]?.gridColumns = record.columns
             rows[record.address]?.gridRows = record.rows
+            rows[record.address]?.foregroundCommand = TerminalForegroundCommand.text(of: record)
         }
         terminalsByPane = rows
         noteDepartedAgents(listed: agents)
@@ -2174,7 +2175,7 @@ final class HerdrCoreConsoleProjection: ConsoleHostProjection {
 
     func chatHostFiles() -> ChatHostFiles {
         let session = session
-        return ChatHostFiles(
+        var files = ChatHostFiles(
             status: { path in
                 try await session.withTransport { $0.hostServices }
                     .fileStatus(atPath: RemoteFilePath.windowsForSFTP(path))
@@ -2211,6 +2212,10 @@ final class HerdrCoreConsoleProjection: ConsoleHostProjection {
                 let data = try await HostHelperFiles(host: host).readUsageAccountFile()
                 return try UsageAccountFile.decode(data).directories(for: kind)
             })
+        files.scanConversations = { request in
+            try await session.withTransport { $0.hostServices }.scanConversations(request)
+        }
+        return files
     }
 
     func remoteHomeDirectory() async throws -> String {
@@ -2220,6 +2225,11 @@ final class HerdrCoreConsoleProjection: ConsoleHostProjection {
     func listRemoteDirectories(at path: String) async throws -> RemoteDirectoryListing {
         try await session.withTransport { $0.hostServices }
             .listDirectories(at: RemoteFilePath.windowsForSFTP(path))
+    }
+
+    func makeRemoteDirectory(at path: String) async throws {
+        try await session.withTransport { $0.hostServices }
+            .makeDirectories(at: RemoteFilePath.windowsForSFTP(path))
     }
 
     func withHostServices<Value: Sendable>(

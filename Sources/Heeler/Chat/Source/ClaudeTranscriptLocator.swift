@@ -23,6 +23,17 @@ struct ClaudeTranscriptLocation: Hashable, Sendable {
         return RemoteFilePath.isAcceptable(path) ? path : nil
     }
 
+    static func taskOutputDirectory(temporaryDirectory: String, transcriptPath: String) -> String? {
+        guard transcriptPath.hasSuffix(".jsonl") else { return nil }
+        let components = transcriptPath.split(separator: "/")
+        guard components.count >= 2 else { return nil }
+        let session = String(components[components.count - 1].dropLast(".jsonl".count))
+        let project = String(components[components.count - 2])
+        guard !session.isEmpty else { return nil }
+        let path = RemoteFilePath.join(temporaryDirectory, project, session, "tasks")
+        return RemoteFilePath.isAcceptable(path) ? path : nil
+    }
+
     /// Where a Workflow run records its agents:
     /// `<session>/subagents/workflows/<runId>/journal.jsonl` beside the
     /// transcript at `transcriptPath`. Only the run id comes from the
@@ -105,6 +116,7 @@ struct ClaudeTranscriptLocator: Sendable {
     let files: ChatHostFiles
     var statBudget = 200
     var projectListingLimit = 1_000
+    var ownDirectoryRecheckInterval = 20
 
     init(files: ChatHostFiles) {
         self.files = files
@@ -134,11 +146,13 @@ struct ClaudeTranscriptLocator: Sendable {
         var stats = 0
         var sawMismatch = false
 
-        func attempt(_ projects: String, _ key: String) async throws -> ClaudeTranscriptLocation? {
+        func attempt(_ projects: String, _ key: String, again: Bool = false) async throws
+            -> ClaudeTranscriptLocation?
+        {
             let directory = RemoteFilePath.join(projects, key)
-            guard tried.insert(directory).inserted else { return nil }
+            guard tried.insert(directory).inserted || again else { return nil }
             let path = RemoteFilePath.join(directory, fileName)
-            stats += 1
+            if !again { stats += 1 }
             guard let status = try await files.status(path), Self.isUsable(status) else { return nil }
             switch try await verify(path: path, sessionID: sessionID) {
             case true:
@@ -203,8 +217,22 @@ struct ClaudeTranscriptLocator: Sendable {
             if let refusal { throw refusal }
             return .notFound(searchedAll: searchedAll)
         }
+        func ownKeysAgain() async throws -> ClaudeTranscriptLocation? {
+            for config in configs {
+                let projects = RemoteFilePath.join(config, "projects")
+                let found = try await skippingRefusal(config) { () -> ClaudeTranscriptLocation? in
+                    for key in plan.exactKeys {
+                        if let found = try await attempt(projects, key, again: true) { return found }
+                    }
+                    return nil
+                }
+                if let found { return found }
+            }
+            return nil
+        }
         var searchedAll = true
         var budgetSpent = false
+        var scanned = 0
         for config in configs where !budgetSpent {
             let projects = RemoteFilePath.join(config, "projects")
             let found = try await skippingRefusal(config) { () -> ClaudeTranscriptLocation? in
@@ -222,6 +250,10 @@ struct ClaudeTranscriptLocator: Sendable {
                         return nil
                     }
                     if let found = try await attempt(projects, name) { return found }
+                    scanned += 1
+                    if scanned.isMultiple(of: ownDirectoryRecheckInterval), let found = try await ownKeysAgain() {
+                        return found
+                    }
                 }
                 return nil
             }
@@ -329,5 +361,27 @@ struct ClaudeTranscriptLocator: Sendable {
         let uuid: String?
         let isSidechain: Bool?
         let agentId: String?
+    }
+}
+
+struct ClaudeListedTranscript: Hashable, Sendable {
+    let sessionID: String
+    let path: String
+    let modified: UInt32?
+}
+
+extension ClaudeTranscriptLocator {
+    static func transcripts(inProject folder: String, files: ChatHostFiles) async throws -> [ClaudeListedTranscript]? {
+        guard
+            let entries = try await files.listUUIDNamed(
+                RemoteFileListingRequest(directory: folder, kinds: [.regular], nameSuffixes: [".jsonl"]))
+        else { return nil }
+        return entries.compactMap { entry in
+            guard (entry.status.size ?? 0) > 0,
+                let session = ConversationReference.canonicalUUID(String(entry.name.dropLast(".jsonl".count)))
+            else { return nil }
+            return ClaudeListedTranscript(
+                sessionID: session, path: RemoteFilePath.join(folder, entry.name), modified: entry.status.modificationTime)
+        }
     }
 }

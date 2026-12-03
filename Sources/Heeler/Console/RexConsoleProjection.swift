@@ -417,7 +417,14 @@ final class RexConsoleProjection: ConsoleHostProjection {
                 inventory, doneTerminals: doneTerminals, checkouts: knownCheckouts))
         let agents = builder.agentRows(liveChange: { _ in nil })
         let previousAgents = agentsByPane
-        terminalsByPane = builder.terminalRows(agents: agents, liveChange: { _ in nil })
+        var rows = builder.terminalRows(agents: agents, liveChange: { _ in nil })
+        for session in inventory.sessions {
+            for terminal in session.terminals {
+                rows[RexPaneAddress(sessionID: session.id, blockID: terminal.blockID).paneID]?
+                    .foregroundCommand = TerminalForegroundCommand.text(of: terminal.details)
+            }
+        }
+        terminalsByPane = rows
         agentsByPane = agents
         lastKnownAgentsByPane = agents
         var explanations: [String: HerdrCoreStatusExplanation] = [:]
@@ -630,7 +637,7 @@ final class RexConsoleProjection: ConsoleHostProjection {
               let address = RexPaneAddress(paneID: paneID), let details = listedDetails(at: address),
               RexAgentRule.agentKind(in: details) == ChatProgram.agy.rawValue else { return nil }
         switch RexAgentRule.status(of: details, heldBy: ChatProgram.agy.rawValue) {
-        case .idle, .done, .working: return details.processID
+        case .idle, .done, .working, .blocked: return details.processID
         default: return nil
         }
     }
@@ -669,21 +676,28 @@ final class RexConsoleProjection: ConsoleHostProjection {
             guard details.processID == antigravityPID,
                   RexAgentRule.agentKind(in: details) == program.rawValue else { return unavailable }
         }
-        let evidence = try await chatBinder(at: address, details: details, program: program, server: activeServer)
+        var evidence = try await chatBinder(at: address, details: details, program: program, server: activeServer)
             .check(chatRecord(at: address, details: details))
         if program == .agy {
-            // After /clear the same PID can hold its next presence lock before
-            // the first message publishes the official transcript.
-            guard case .bound(let id, let root?, _) = evidence,
-                  let uuid = ConversationReference.canonicalUUID(id) else { return unavailable }
-            let path = AgyTranscriptLocator.transcriptPath(inFolder: AgyTranscriptLocator.folder(in: root, id: uuid))
-            let head: RemoteFileSlice?
-            do {
-                head = try await chatHostFiles().read(.init(path: path, offset: 0, maxBytes: 1))
-            } catch TransportError.hostFileUnreadable(_) {
-                head = nil
+            switch evidence {
+            case .unavailable(.noConversationYet):
+                break
+            case .bound(let id, let root?, _):
+                guard let uuid = ConversationReference.canonicalUUID(id) else { return unavailable }
+                let path = AgyTranscriptLocator.transcriptPath(inFolder: AgyTranscriptLocator.folder(in: root, id: uuid))
+                let head: RemoteFileSlice?
+                do {
+                    head = try await chatHostFiles().read(.init(path: path, offset: 0, maxBytes: 1))
+                } catch TransportError.hostFileUnreadable(_) {
+                    head = nil
+                }
+                // After /clear the same PID can hold its next presence lock before
+                // the first message publishes the official transcript.
+                if head?.data.first != 0x7B { evidence = .unavailable(.noConversationYet(program)) }
+            default:
+                return unavailable
             }
-            guard head?.data.first == 0x7B, details.processID == antigravityForeground(in: paneID) else { return unavailable }
+            guard details.processID == antigravityForeground(in: paneID) else { return unavailable }
         }
         guard server == activeServer else { throw TransportError.rexServerGone }
         return evidence
@@ -1925,7 +1939,7 @@ final class RexConsoleProjection: ConsoleHostProjection {
     /// so the Default Account's directories are the only ones.
     func chatHostFiles() -> ChatHostFiles {
         let session = session
-        return ChatHostFiles(
+        var files = ChatHostFiles(
             status: { path in
                 try await Self.reads(session).fileStatus(atPath: RemoteFilePath.windowsForSFTP(path))
             },
@@ -1946,6 +1960,10 @@ final class RexConsoleProjection: ConsoleHostProjection {
                 let data = try await HostHelperFiles(host: helperHost, rexSocket: socket).readUsageAccountFile()
                 return try UsageAccountFile.decode(data).directories(for: kind)
             })
+        files.scanConversations = { request in
+            try await Self.reads(session).scanConversations(request)
+        }
+        return files
     }
 
     private nonisolated static func sftpListingRequest(
@@ -1979,6 +1997,11 @@ final class RexConsoleProjection: ConsoleHostProjection {
 
     func listRemoteDirectories(at path: String) async throws -> RemoteDirectoryListing {
         try await session.withConnection { $0.transport.browsing }.listDirectories(at: path)
+    }
+
+    func makeRemoteDirectory(at path: String) async throws {
+        try await session.withConnection { $0.transport.browsing }
+            .makeDirectories(at: RemoteFilePath.windowsForSFTP(path))
     }
 
     /// Chat reads the Host's files and processes through `RexHostReads`, an

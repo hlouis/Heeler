@@ -364,6 +364,30 @@
         }
       }
     },
+    "%@ ago" : {
+      "comment" : "How long ago a GitHub comment was written, such as 3h ago.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@前"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@前"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@前"
+          }
+        }
+      }
+    },
+    "%@ already has this conversation open. Go to that Agent instead." : {},
     "%@ can't run here." : {
       "comment" : "EasyTier status subtitle. %@ is a list of network names.",
       "localizations" : {
@@ -692,6 +716,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 無法壓縮對話。"
+          }
+        }
+      }
+    },
+    "%@ didn't switch: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ didn't switch: %2$@"
           }
         }
       }
@@ -1706,6 +1740,16 @@
         }
       }
     },
+    "%@ no longer exists on the Host. Heeler can create it again as an empty directory and resume %@ there. Files that were in it don't come back." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ no longer exists on the Host. Heeler can create it again as an empty directory and resume %2$@ there. Files that were in it don't come back."
+          }
+        }
+      }
+    },
     "%@ not found" : {},
     "%@ now shows another conversation. Chat is switching to it; check it, then send again." : {
       "localizations" : {
@@ -1982,28 +2026,6 @@
         }
       }
     },
-    "%@ saves this conversation once it has a first message." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ は最初のメッセージを受け取るとこの会話を保存します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 会在收到第一条消息后保存此对话。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 會在有第一則訊息後儲存此對話。"
-          }
-        }
-      }
-    },
     "%@ saves this conversation once it has a first message. Send a message to start it." : {
       "localizations" : {
         "ja" : {
@@ -2128,6 +2150,7 @@
         }
       }
     },
+    "%@ switches in this terminal. The conversation you leave stays saved, so you can switch back to it." : {},
     "%@ today" : {
       "comment" : "Inline Lock Screen Usage widget: figure for today",
       "localizations" : {
@@ -2580,7 +2603,19 @@
       "shouldTranslate" : false
     },
     "%@ · %@" : {
+      "comment" : "Detailed Agent Notification body: status and Agent kind",
       "shouldTranslate" : false
+    },
+    "%@ · %@ in %@" : {
+      "comment" : "Detailed Agent Notification body: status, Agent kind, and launch directory",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@ in %3$@"
+          }
+        }
+      }
     },
     "%@ · %@ tokens" : {
       "comment" : "Usage Hosts card: share of the total, then tokens",
@@ -3531,6 +3566,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新增 %lld、移除 %lld"
+          }
+        }
+      }
+    },
+    "%lld agents" : {
+      "comment" : "Total number of Agents on a Host in a Live Activity.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld agent"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld agents"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件のエージェント"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个 Agent"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個 Agent"
           }
         }
       }
@@ -5484,6 +5560,29 @@
     "+%lld" : {
       "shouldTranslate" : false
     },
+    "+%lld done" : {
+      "comment" : "Lock Screen footer count of additional Agents with a result to read.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完了 +%lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已完成 +%lld"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "+%lld 個已完成"
+          }
+        }
+      }
+    },
     "+%lld more" : {
       "localizations" : {
         "ja" : {
@@ -5506,25 +5605,43 @@
         }
       }
     },
-    "+%lld more · May be out of date" : {
-      "comment" : "Live Activity lock screen caption: Agents not shown, and a stale update",
+    "+%lld needs you" : {
+      "comment" : "Lock Screen footer count of additional Agents waiting for input.",
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "+%lld needs you"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "+%lld need you"
+                }
+              }
+            }
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "+%lld 件 · 最新でない可能性があります"
+            "value" : "+%lld 件が入力待ち"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "另有 %lld 项 · 可能已过期"
+            "value" : "+%lld 个待处理"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "+%lld 個 · 可能不是最新"
+            "value" : "+%lld 個待處理"
           }
         }
       }
@@ -5588,6 +5705,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "、"
+          }
+        }
+      }
+    },
+    "+%lld working" : {
+      "comment" : "Lock Screen footer count of additional Agents still working.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作業中 +%lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作中 +%lld"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "+%lld 個工作中"
           }
         }
       }
@@ -9009,24 +9149,24 @@
         }
       }
     },
-    "Adds an image or file to the draft" : {
+    "Adds an image, a file, a skill or a snippet to the draft" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "画像またはファイルを下書きに追加します"
+            "value" : "画像、ファイル、スキル、スニペットを下書きに追加します"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "向草稿添加图片或文件"
+            "value" : "向草稿添加图片、文件、技能或快捷短语"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "將圖片或檔案加入草稿"
+            "value" : "將圖片、檔案、技能或片語加入草稿"
           }
         }
       }
@@ -10412,6 +10552,10 @@
         }
       }
     },
+    "Amp couldn't list its threads (exit status %d)." : {},
+    "Amp couldn't list its threads: %@" : {},
+    "Amp didn't list its threads within %lld seconds." : {},
+    "Amp listed its threads in a form Heeler can't read." : {},
     "Amp sessions using this account and configuration share one installation." : {
       "localizations" : {
         "zh-Hans" : {
@@ -10938,7 +11082,9 @@
       }
     },
     "Antigravity" : {},
+    "Antigravity CLI" : {},
     "Antigravity CLI has exited. Start it again in the terminal first." : {},
+    "Antigravity CLI has no recent conversations on this Host." : {},
     "Antigravity CLI hit an error" : {},
     "Antigravity CLI is waiting for a second key press (“%@”). Finish it in the terminal first." : {
       "comment" : "Why Chat holds a message: the hint Antigravity CLI shows, such as press ctrl+b again to send command to background"
@@ -11002,7 +11148,6 @@
     },
     "Antigravity limits" : {},
     "Antigravity models" : {},
-    "Antigravity opens Chat after its first conversation is recorded. Use its terminal for the first message, commands and approval dialogs." : {},
     "Any Label" : {
       "localizations" : {
         "ja" : {
@@ -12332,6 +12477,29 @@
         }
       }
     },
+    "Author" : {
+      "comment" : "Marks a GitHub comment by the person who opened the issue or pull request.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作成者"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作者"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作者"
+          }
+        }
+      }
+    },
     "Authorize it on the network so this device can join. Every ZeroTier network on this device shares it." : {
       "localizations" : {
         "ja" : {
@@ -13203,6 +13371,29 @@
         }
       }
     },
+    "Bot" : {
+      "comment" : "Marks a GitHub comment that an app's bot wrote.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ボット"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "机器人"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "機器人"
+          }
+        }
+      }
+    },
     "Both machines must accept the same password; separate passwords are not supported." : {
       "localizations" : {
         "ja" : {
@@ -13871,6 +14062,7 @@
       }
     },
     "Can't Connect to %@" : {},
+    "Can't List Conversations" : {},
     "Can't Open" : {
       "localizations" : {
         "ja" : {
@@ -13981,6 +14173,7 @@
         }
       }
     },
+    "Can't Resume on This Host" : {},
     "Can't Show This Conversation" : {
       "localizations" : {
         "ja" : {
@@ -14815,6 +15008,7 @@
     },
     "Chat could not read this terminal. Open it to check whether Devin has started." : {},
     "Chat could not read this terminal. Reopen it to check whether Droid has started." : {},
+    "Chat couldn't confirm the switch. Check the terminal." : {},
     "Chat follows the conversation you choose until the program restarts, or until a message you send from Chat doesn't appear in it." : {
       "localizations" : {
         "ja" : {
@@ -15642,6 +15836,7 @@
         }
       }
     },
+    "Choose a Host" : {},
     "Choose a Workspace." : {
       "localizations" : {
         "ja" : {
@@ -15950,6 +16145,7 @@
         }
       }
     },
+    "Choose the Host whose saved conversations you want to resume from the menu at the top." : {},
     "Choose the Jump Host" : {
       "localizations" : {
         "ja" : {
@@ -16798,6 +16994,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要關閉此 Pull Request 嗎？"
+          }
+        }
+      }
+    },
+    "Close Tip" : {
+      "comment" : "Closes the Chat tip for the /resume command",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ヒントを閉じる"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭提示"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉提示"
           }
         }
       }
@@ -21108,6 +21327,16 @@
         }
       }
     },
+    "Couldn't read %@ conversations. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Couldn't read %1$@ conversations. %2$@"
+          }
+        }
+      }
+    },
     "Couldn't read the conversation. %@" : {
       "localizations" : {
         "ja" : {
@@ -21511,6 +21740,7 @@
         }
       }
     },
+    "Creating directories" : {},
     "Creating the folders" : {
       "localizations" : {
         "ja" : {
@@ -21600,6 +21830,7 @@
         }
       }
     },
+    "Current" : {},
     "Current terminal window title" : {
       "localizations" : {
         "ja" : {
@@ -22704,6 +22935,8 @@
       }
     },
     "Detached terminals cannot be moved to another Workspace in Rex." : {},
+    "Detailed Alerts" : {},
+    "Detailed Alerts name the tab and launch folder, for example \"Done · Claude in ~/project\". They work on Herdr TUI Hosts with the latest Heeler plugin, are decrypted on this device, and follow your notification preview setting." : {},
     "Details" : {
       "localizations" : {
         "ja" : {
@@ -27343,6 +27576,29 @@
         }
       }
     },
+    "For You" : {
+      "comment" : "What's New filter: highlights that apply to this user's Hosts",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あなた向け"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "适用于我"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "適用於我"
+          }
+        }
+      }
+    },
     "For a controller on self-hosted roots: the planet file its operator made with mkworld. Only this network uses it." : {
       "localizations" : {
         "ja" : {
@@ -28798,6 +29054,7 @@
         }
       }
     },
+    "Go to Agent" : {},
     "Go to Folder" : {
       "localizations" : {
         "ja" : {
@@ -29917,6 +30174,29 @@
         }
       }
     },
+    "Heeler %@" : {
+      "comment" : "What's New section heading; the argument is a version number",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heeler %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heeler %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heeler %@"
+          }
+        }
+      }
+    },
     "Heeler %@ carries Heeler Plugin %@ and Host Helper %@." : {
       "comment" : "Opens the Updates prompt. Arguments: the app's version, then the Plugin and Helper versions it carries.",
       "localizations" : {
@@ -30336,6 +30616,7 @@
         }
       }
     },
+    "Heeler can't read the conversations of any program it resumes on this Host." : {},
     "Heeler can't read this Agent's process, and a choice needs it. Check that the program still runs in its terminal. On a Mac, a program started through a script that Apple's /bin/sh or /bin/zsh keeps running can't be read, so start it directly instead." : {
       "localizations" : {
         "ja" : {
@@ -30358,6 +30639,8 @@
         }
       }
     },
+    "Heeler can't read this Agent's process, so it can't list the conversations it could switch to. Check that the program still runs in its terminal." : {},
+    "Heeler can't read this conversation on this Host." : {},
     "Heeler can't read this file as plain JSON, so it won't change it." : {},
     "Heeler can't read this file with certainty, so it won't change it." : {
       "localizations" : {
@@ -30469,6 +30752,7 @@
         }
       }
     },
+    "Heeler can't tell whether the Agent is idle, so it won't type into its terminal." : {},
     "Heeler can't tell which conversation %@ shows, so it sent nothing." : {
       "localizations" : {
         "ja" : {
@@ -31140,6 +31424,7 @@
         }
       }
     },
+    "Heeler couldn't find amp on this Host." : {},
     "Heeler couldn't find this conversation's transcript on the Host. It keeps looking while Chat is open." : {
       "localizations" : {
         "ja" : {
@@ -31317,6 +31602,7 @@
         }
       }
     },
+    "Heeler couldn't read Amp's installation ID on this Host." : {},
     "Heeler couldn't read the Agent's screen after Stop, so %lld background commands may still run: %@. Stop them in the terminal: /tasks, then k." : {
       "comment" : "Under the Composer after Stop in Antigravity CLI: how many commands may still run, then the commands, each in quotes. /tasks and k are typed in Antigravity CLI",
       "localizations" : {
@@ -31380,6 +31666,7 @@
         }
       }
     },
+    "Heeler couldn't read the Agent's terminal, so nothing was typed." : {},
     "Heeler couldn't read the clipboard. Tap Allow Paste when asked, or check Paste from Other Apps in Settings." : {
       "localizations" : {
         "ja" : {
@@ -31495,6 +31782,7 @@
     "Heeler couldn't tell after Stop which background commands the turn started, so one may still run. Check in the terminal: /tasks, then k." : {
       "comment" : "Under the Composer after Stop in Antigravity CLI: /tasks and k are typed in Antigravity CLI"
     },
+    "Heeler couldn't tell which directory this conversation ran in, so it can't resume it." : {},
     "Heeler creates this device's node ID when it connects. The network's screen then shows it, ready to authorize." : {
       "localizations" : {
         "ja" : {
@@ -31985,6 +32273,8 @@
         }
       }
     },
+    "Heeler lists Amp threads by running amp on a macOS or Linux Host, and couldn't run it here." : {},
+    "Heeler lists a Host's saved conversations once it's connected." : {},
     "Heeler looked for %@." : {
       "localizations" : {
         "ja" : {
@@ -32211,6 +32501,7 @@
         }
       }
     },
+    "Heeler reads an Amp thread through the Amp that has it open, so this one shows once it resumes." : {},
     "Heeler reads pull requests and issues through the gh command on %@. Install it there with GitHub's instructions for Linux, then check again." : {
       "localizations" : {
         "ja" : {
@@ -38939,6 +39230,8 @@
         }
       }
     },
+    "Left the previous conversation" : {},
+    "Left “%@”" : {},
     "Less" : {
       "localizations" : {
         "ja" : {
@@ -40311,7 +40604,7 @@
       }
     },
     "May be out of date" : {
-      "comment" : "Live Activity lock screen caption for a stale update",
+      "comment" : "Lock Screen Live Activity footer when updates have stopped.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -42160,6 +42453,29 @@
         }
       }
     },
+    "New in Heeler %@" : {
+      "comment" : "What's New sheet heading; the argument is a version number",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heeler %@ の新機能"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heeler %@ 新功能"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heeler %@ 新功能"
+          }
+        }
+      }
+    },
     "New key" : {
       "localizations" : {
         "ja" : {
@@ -42568,6 +42884,7 @@
         }
       }
     },
+    "No Conversations to Resume" : {},
     "No Diagnostics" : {
       "localizations" : {
         "ja" : {
@@ -43075,6 +43392,7 @@
         }
       }
     },
+    "No Recent Conversations" : {},
     "No Results for “%@”" : {
       "comment" : "Empty state when a search finds nothing. %@ is the search text.",
       "localizations" : {
@@ -46435,6 +46753,29 @@
         }
       }
     },
+    "On the Agents tab, tap + and choose Resume." : {
+      "comment" : "What's New step",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントタブで + をタップし、「Resume」を選びます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Agent 页轻点 +，选择“Resume”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Agent 分頁點一下 +，選擇「Resume」。"
+          }
+        }
+      }
+    },
     "On the Host, run" : {
       "localizations" : {
         "ja" : {
@@ -47020,6 +47361,29 @@
         }
       }
     },
+    "Open a Claude Code, Codex or Antigravity CLI Agent's Chat." : {
+      "comment" : "What's New step",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code、Codex、Antigravity CLI のエージェントのチャットを開きます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开某个 Claude Code、Codex 或 Antigravity CLI Agent 的“对话”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟 Claude Code、Codex 或 Antigravity CLI Agent 的對話檢視。"
+          }
+        }
+      }
+    },
     "Open an Amp Thread" : {
       "localizations" : {
         "zh-Hans" : {
@@ -47052,6 +47416,8 @@
         }
       }
     },
+    "Open in %@" : {},
+    "Open in Agent %@" : {},
     "Open in Browser" : {
       "localizations" : {
         "ja" : {
@@ -47322,6 +47688,7 @@
     "Open this proposal’s empty message field in the terminal." : {},
     "Open this terminal to finish Devin startup. Chat needs the foreground client’s local session lock." : {},
     "Open this terminal to review Devin’s current prompt." : {},
+    "OpenCode Chat" : {},
     "OpenCode asks what to do differently before it rejects. Answer it in the terminal." : {
       "localizations" : {
         "ja" : {
@@ -48286,6 +48653,57 @@
         }
       }
     },
+    "Opens %@ in a new Workspace at %@, with the %@ Account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Opens %1$@ in a new Workspace at %2$@, with the %3$@ Account."
+          }
+        }
+      }
+    },
+    "Opens %@ in a new Workspace at %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Opens %1$@ in a new Workspace at %2$@."
+          }
+        }
+      }
+    },
+    "Opens %@ in a new Workspace in the Host's home directory, with the %@ Account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Opens %1$@ in a new Workspace in the Host's home directory, with the %2$@ Account."
+          }
+        }
+      }
+    },
+    "Opens %@ in a new Workspace in the Host's home directory." : {},
+    "Opens %@ in a new tab of Workspace %@, with the %@ Account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Opens %1$@ in a new tab of Workspace %2$@, with the %3$@ Account."
+          }
+        }
+      }
+    },
+    "Opens %@ in a new tab of Workspace %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Opens %1$@ in a new tab of Workspace %2$@."
+          }
+        }
+      }
+    },
     "Opens Agent actions" : {
       "localizations" : {
         "ja" : {
@@ -48551,6 +48969,7 @@
         }
       }
     },
+    "Opens the Agent that already has this conversation open" : {},
     "Opens the folder" : {
       "localizations" : {
         "ja" : {
@@ -49738,6 +50157,35 @@
         }
       }
     },
+    "Page %lld of %lld" : {
+      "comment" : "What's New: which highlight is shown",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Page %1$lld of %2$lld"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$lld ページ中 %1$lld ページ目"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %1$lld 页，共 %2$lld 页"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %1$lld 頁，共 %2$lld 頁"
+          }
+        }
+      }
+    },
     "Page Down" : {
       "localizations" : {
         "ja" : {
@@ -50334,6 +50782,29 @@
         }
       }
     },
+    "Pause Video" : {
+      "comment" : "What's New: pauses a looping feature video",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ビデオを一時停止"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂停视频"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫停影片"
+          }
+        }
+      }
+    },
     "Paused" : {
       "localizations" : {
         "ja" : {
@@ -50556,6 +51027,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法辨識 Pi 的頁尾。請在 Agent 終端機中繼續。"
+          }
+        }
+      }
+    },
+    "Pick a conversation and read it." : {
+      "comment" : "What's New step",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会話を選んで読みます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择一段对话并阅读。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇一段對話並閱讀。"
           }
         }
       }
@@ -50800,6 +51294,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "平台"
+          }
+        }
+      }
+    },
+    "Play Video" : {
+      "comment" : "What's New: resumes a paused feature video",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ビデオを再生"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放视频"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放影片"
           }
         }
       }
@@ -53090,6 +53607,29 @@
         }
       }
     },
+    "Read it, then switch." : {
+      "comment" : "What's New step",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "読んでから切り替えます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "读完后再切换。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讀完後再切換。"
+          }
+        }
+      }
+    },
     "Read on %@ at %@" : {
       "comment" : "Under a GitHub title, alone or after a Host's status: when the list or item shown was read.",
       "localizations" : {
@@ -54012,6 +54552,8 @@
         }
       }
     },
+    "Recreate This Directory?" : {},
+    "Recreate and Resume" : {},
     "Refresh" : {
       "localizations" : {
         "ja" : {
@@ -56100,6 +56642,56 @@
         }
       }
     },
+    "Resume" : {},
+    "Resume Conversation" : {},
+    "Resume a Conversation" : {
+      "comment" : "What's New highlight title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前の会話を再開"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续之前的对话"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "繼續先前的對話"
+          }
+        }
+      }
+    },
+    "Resume in %@" : {},
+    "Resume in New Workspace" : {},
+    "Resume it in its Workspace or in a new one." : {
+      "comment" : "What's New step",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元のワークスペースか新しいワークスペースで再開します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在它原来的工作区或新工作区中继续。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在原本的工作區或新的工作區中繼續。"
+          }
+        }
+      }
+    },
     "Retry" : {
       "localizations" : {
         "ja" : {
@@ -57241,6 +57833,35 @@
         }
       }
     },
+    "Running %@, %@, %@" : {
+      "comment" : "VoiceOver value of a Terminal row running a command. The first %@ is the command, the second its path, the third its tab.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Running %1$@, %2$@, %3$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ を実行中、%2$@、%3$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在运行 %1$@，%2$@，%3$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在執行 %1$@，%2$@，%3$@"
+          }
+        }
+      }
+    },
     "Running on Host…" : {
       "localizations" : {
         "ja" : {
@@ -58047,6 +58668,7 @@
         }
       }
     },
+    "Search Conversations" : {},
     "Search Skills" : {
       "localizations" : {
         "ja" : {
@@ -58266,6 +58888,51 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "密鑰"
+          }
+        }
+      }
+    },
+    "See Earlier Comments on GitHub" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前のコメントを GitHub で見る"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 GitHub 上查看更早的评论"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 GitHub 上查看較早的留言"
+          }
+        }
+      }
+    },
+    "See the Claude Code, Codex and Antigravity CLI conversations a Host saved in the last 30 days, read one, and pick it up where it left off." : {
+      "comment" : "What's New highlight for Resume",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストが過去 30 日間に保存した Claude Code、Codex、Antigravity CLI の会話を表示し、読んでから中断したところから再開できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看主机近 30 天保存的 Claude Code、Codex 和 Antigravity CLI 对话，读完一段后从中断处接着聊。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看主機近 30 天儲存的 Claude Code、Codex 與 Antigravity CLI 對話，讀完一段後從中斷處接著聊。"
           }
         }
       }
@@ -61038,6 +61705,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顯示此主機的連線詳細資料。"
+          }
+        }
+      }
+    },
+    "Shows up to %lld conversations per program from the last %lld days, newest first." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Shows up to %1$lld conversations per program from the last %2$lld days, newest first."
           }
         }
       }
@@ -63942,6 +64619,53 @@
         }
       }
     },
+    "Switch Conversation" : {},
+    "Switch Conversations in Chat" : {
+      "comment" : "What's New highlight title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットで会話を切り替え"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“对话”中切换对话"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在對話檢視中切換對話"
+          }
+        }
+      }
+    },
+    "Switch Conversations with /resume" : {
+      "comment" : "Chat tip title for the /resume command",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/resume で会話を切り替え"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用 /resume 切换对话"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用 /resume 切換對話"
+          }
+        }
+      }
+    },
     "Switch model for @%@" : {
       "localizations" : {
         "ja" : {
@@ -63986,6 +64710,9 @@
         }
       }
     },
+    "Switch to This Conversation" : {},
+    "Switch to another conversation in this directory" : {},
+    "Switch to another recent conversation" : {},
     "Switched from %@ to %@" : {
       "localizations" : {
         "ja" : {
@@ -64118,6 +64845,7 @@
         }
       }
     },
+    "Switching conversations…" : {},
     "Switching from %@" : {
       "comment" : "VoiceOver value of the permission mode chip while it changes. %@ is the previous mode's name.",
       "localizations" : {
@@ -64141,6 +64869,8 @@
         }
       }
     },
+    "Switching to “%@”…" : {},
+    "Switching…" : {},
     "Symbol key layer" : {
       "localizations" : {
         "ja" : {
@@ -65344,6 +66074,36 @@
         }
       }
     },
+    "Terminals running count" : {
+      "comment" : "Shells running a command in a collapsed Workspace or Host of the Terminals list.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%lld running"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中 %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个运行中"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個執行中"
+          }
+        }
+      }
+    },
     "Text" : {
       "localizations" : {
         "ja" : {
@@ -65987,6 +66747,7 @@
         }
       }
     },
+    "The Agent is switching conversations. Try again in a moment." : {},
     "The Agent is waiting for an answer. Answer it first." : {
       "localizations" : {
         "ja" : {
@@ -66053,6 +66814,7 @@
         }
       }
     },
+    "The Agent is working. Switch conversations once it is idle." : {},
     "The Agent isn't taking messages: %@" : {
       "localizations" : {
         "ja" : {
@@ -66520,6 +67282,7 @@
         }
       }
     },
+    "The Agent's terminal didn't answer, so the command may still be in its input box. Check the terminal before you switch again." : {},
     "The Amp terminal changed threads or reloaded its plugin. Check the current conversation before sending." : {
       "localizations" : {
         "zh-Hans" : {
@@ -66643,6 +67406,29 @@
     },
     "The Devin message changed while Chat was reading it." : {},
     "The Droid session or its input changed. Check the text in the terminal before sending again." : {},
+    "The Dynamic Island counts your Agents by status, and a Host's Lock Screen Live Activity lists up to two of their tasks. Tap a task to open its Agent." : {
+      "comment" : "What's New highlight for the Dynamic Island and Live Activity",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dynamic Island にはステータスごとのエージェント数が表示され、ホストのロック画面のライブアクティビティには最大 2 件のタスクが表示されます。タスクをタップするとそのエージェントが開きます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "灵动岛按状态显示 Agent 数量，主机的锁定屏幕实时活动最多列出两个任务。轻点任务即可打开对应的 Agent。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "動態島依狀態顯示 Agent 數量，主機的鎖定畫面即時動態最多列出兩項任務。點一下任務即可開啟對應的 Agent。"
+          }
+        }
+      }
+    },
     "The EasyTier console then lists this device as a new one, which needs a network assigned again. Hosts on this network reconnect afterwards." : {
       "localizations" : {
         "ja" : {
@@ -74212,6 +74998,8 @@
         }
       }
     },
+    "The switch command may still be in the Agent's input box. Check the terminal." : {},
+    "The switch was cancelled." : {},
     "The tailcat address is missing" : {
       "localizations" : {
         "ja" : {
@@ -75062,6 +75850,7 @@
         }
       }
     },
+    "This Agent can't switch conversations from Chat." : {},
     "This Agent has no working directory." : {
       "localizations" : {
         "ja" : {
@@ -75197,6 +75986,7 @@
         }
       }
     },
+    "This Agent's directory has no recent conversations." : {},
     "This Agent's pane is no longer reported." : {
       "localizations" : {
         "ja" : {
@@ -75320,6 +76110,7 @@
         }
       }
     },
+    "This Host can't start Agents right now." : {},
     "This Host cannot list remote directories." : {
       "localizations" : {
         "ja" : {
@@ -75517,6 +76308,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此主機沒有 sha256sum 也沒有 shasum，因此 Heeler 無法檢查 Host Helper 的檔案。"
+          }
+        }
+      }
+    },
+    "This Host has no %@ conversations from the last %lld days." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This Host has no %1$@ conversations from the last %2$lld days."
           }
         }
       }
@@ -76191,6 +76992,116 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這會關閉主機上的窗格，並結束其中執行的所有內容。改按「返回」則會保留它，供桌面端接手。"
+          }
+        }
+      }
+    },
+    "This comment was hidden." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このコメントは非表示になっています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此评论已被隐藏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此留言已被隱藏。"
+          }
+        }
+      }
+    },
+    "This comment was marked as a duplicate." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このコメントは重複としてマークされています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此评论已被标记为重复。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此留言已被標記為重複。"
+          }
+        }
+      }
+    },
+    "This comment was marked as off-topic." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このコメントは話題外としてマークされています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此评论已被标记为离题。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此留言已被標記為離題。"
+          }
+        }
+      }
+    },
+    "This comment was marked as outdated." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このコメントは古い内容としてマークされています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此评论已被标记为过时。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此留言已被標記為過時。"
+          }
+        }
+      }
+    },
+    "This comment was marked as resolved." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このコメントは解決済みとしてマークされています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此评论已被标记为已解决。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此留言已被標記為已解決。"
           }
         }
       }
@@ -77191,6 +78102,7 @@
         }
       }
     },
+    "This is the conversation the Agent is in" : {},
     "This is what gh printed." : {
       "localizations" : {
         "ja" : {
@@ -78983,6 +79895,29 @@
         }
       }
     },
+    "Try It" : {
+      "comment" : "What's New: opens the feature a highlight describes",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試してみる"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "试一试"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試試看"
+          }
+        }
+      }
+    },
     "Try again in %@" : {
       "comment" : "After \"Rate limited · \" under the GitHub tab's title. The wait counts down: 4m 12s.",
       "localizations" : {
@@ -79324,6 +80259,75 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "類型"
+          }
+        }
+      }
+    },
+    "Type /resume and pick a conversation." : {
+      "comment" : "What's New step",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/resume と入力して会話を選びます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入 /resume 并选择一段对话。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸入 /resume 並選擇一段對話。"
+          }
+        }
+      }
+    },
+    "Type /resume in an Agent's Chat to switch it to another of its conversations. Read it first, then switch, and Chat follows." : {
+      "comment" : "What's New highlight for the /resume command",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのチャットで /resume と入力すると、そのエージェントの別の会話に切り替えられます。先に読んでから切り替えると、チャットも追従します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Agent 的“对话”中输入 /resume，即可切换到它的另一段对话。先读一遍再切换，“对话”会随之跟进。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Agent 的對話檢視中輸入 /resume，即可切換到它的另一段對話。先讀過再切換，對話檢視會隨之跟上。"
+          }
+        }
+      }
+    },
+    "Type /resume to list this Agent's other conversations. Read one, then switch." : {
+      "comment" : "Chat tip for the /resume command",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/resume と入力すると、このエージェントの他の会話が一覧表示されます。読んでから切り替えましょう。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入 /resume 列出这个 Agent 的其他对话，读完再切换。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸入 /resume 列出這個 Agent 的其他對話，讀完再切換。"
           }
         }
       }
@@ -79732,6 +80736,7 @@
         }
       }
     },
+    "Unknown directory" : {},
     "Unknown version" : {
       "comment" : "Plugin row value when herdr reports no version",
       "localizations" : {
@@ -82629,6 +83634,7 @@
         }
       }
     },
+    "Wait until what Chat is typing into the Agent's terminal is done." : {},
     "Wait up to %@" : {
       "comment" : "Title of an Antigravity CLI tool row that waits: the longest wait, such as 30s"
     },
@@ -83370,6 +84376,59 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你寫的內容"
+          }
+        }
+      }
+    },
+    "What's New" : {
+      "comment" : "Settings row and page listing new features",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新機能"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新功能"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新功能"
+          }
+        }
+      }
+    },
+    "What's New unseen mark" : {
+      "comment" : "VoiceOver label of the dot on a What's New highlight not yet seen",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "New"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新着"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新"
           }
         }
       }
@@ -84338,6 +85397,29 @@
         }
       }
     },
+    "Your Agents at a Glance" : {
+      "comment" : "What's New highlight title",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントをひと目で確認"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent 状态一目了然"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent 狀態一目瞭然"
+          }
+        }
+      }
+    },
     "Your Host's source IP address, as with any network request." : {
       "localizations" : {
         "ja" : {
@@ -84722,6 +85804,7 @@
         }
       }
     },
+    "any directory" : {},
     "attach channel failed" : {
       "comment" : "Detail of a connection error.",
       "localizations" : {
@@ -86115,6 +87198,9 @@
           }
         }
       }
+    },
+    "more" : {
+      "comment" : "Ends the expanded Dynamic Island's count of Agents without a card, as in “+1 ✓ +2 ◌ more”."
     },
     "more than %@ file changed" : {
       "localizations" : {

@@ -51,6 +51,7 @@ enum ClaudeTranscriptProjection {
             transcript.model = index.model
             transcript.effort = index.effort
             transcript.permissionMode = index.permissionMode
+            transcript.lastPrompt = index.lastPrompt
             transcript.teammateEvents = builder.teammateEvents
         }
         return transcript
@@ -1390,7 +1391,7 @@ private struct Builder {
         case .command(let invocation):
             // A local command records its output below it; a skill or prompt
             // command records the expanded prompt, which stays hidden.
-            if let output = takeOutput(below: record, as: Self.localCommandOutput) {
+            if let output = takeOutput(below: record, as: Self.localCommandOutput, limits: Self.commandOutputLimits) {
                 add(
                     "notice:\(record.uuid)", at: record,
                     .notice(ChatNotice(kind: .command, title: invocation.displayText, detail: output.nonEmpty)))
@@ -1403,7 +1404,7 @@ private struct Builder {
                             imagePaths: imageSources[record.uuid] ?? [], command: invocation)))
             }
         case .localCommandOutput(let output):
-            addOutputNotice(output: output, at: record)
+            addOutputNotice(output: output, at: record, limits: Self.commandOutputLimits)
         case .bashInput(let command):
             let output = takeOutput(below: record, as: Self.bashOutput)
             add(
@@ -1485,11 +1486,25 @@ private struct Builder {
                         detail: record.system?.scheduledPrompt)))
         case "informational" where ClaudeTranscriptProjection.unknownCommand(record) != nil:
             addUnknownCommand(record, content: content)
+        case "informational":
+            addInformation(record, content: content)
         default:
-            // Turn timings, away summaries, other informational lines,
-            // memory saves and anything unknown stay hidden.
+            // Turn timings, away summaries, memory saves and anything
+            // unknown stay hidden.
             break
         }
+    }
+
+    private mutating func addInformation(_ record: ClaudeRecord, content: String) {
+        let level = record.system?.level
+        guard level != "info" else { return }
+        let parts = ClaudeText.noticeParts(content)
+        guard !parts.title.isEmpty else { return }
+        add(
+            "notice:\(record.uuid)", at: record,
+            .notice(
+                ChatNotice(
+                    kind: level == "warning" ? .warning : .information, title: parts.title, detail: parts.detail)))
     }
 
     /// A command Claude Code didn't know, which it ran nothing for, with the
@@ -1511,7 +1526,7 @@ private struct Builder {
         switch ClaudeUserText.classify(content) {
         case .command(let typed):
             let invocation = record.system?.commandRun ?? typed
-            let output = takeOutput(below: record, as: Self.localCommandOutput)
+            let output = takeOutput(below: record, as: Self.localCommandOutput, limits: Self.commandOutputLimits)
             add(
                 "notice:\(record.uuid)", at: record,
                 .notice(ChatNotice(kind: .command, title: invocation.displayText, detail: output?.nonEmpty)))
@@ -1522,12 +1537,12 @@ private struct Builder {
                     .notice(
                         ChatNotice(
                             kind: .command, title: invocation.displayText,
-                            detail: ChatToolPreview(capping: output).text.nonEmpty)))
+                            detail: ChatToolPreview(capping: output, limits: Self.commandOutputLimits).text.nonEmpty)))
             } else {
-                addOutputNotice(output: output, at: record)
+                addOutputNotice(output: output, at: record, limits: Self.commandOutputLimits)
             }
         case .prompt(let text):
-            addOutputNotice(output: text, at: record)
+            addOutputNotice(output: text, at: record, limits: Self.commandOutputLimits)
         default:
             break
         }
@@ -1634,8 +1649,10 @@ private struct Builder {
     }
 
     /// Output whose command is not on the branch.
-    private mutating func addOutputNotice(output: String, at record: ClaudeRecord) {
-        let parts = ClaudeText.noticeParts(output)
+    private mutating func addOutputNotice(
+        output: String, at record: ClaudeRecord, limits: ChatToolPreview.Limits = ChatToolPreview.limits
+    ) {
+        let parts = ClaudeText.noticeParts(output, limits: limits)
         guard !parts.title.isEmpty else { return }
         add("notice:\(record.uuid)", at: record, .notice(ChatNotice(kind: .system, title: parts.title, detail: parts.detail)))
     }
@@ -1643,7 +1660,8 @@ private struct Builder {
     /// The capped output a child of `record` holds, marking that child as
     /// shown. Nil when no child holds output; empty when the output is.
     private mutating func takeOutput(
-        below record: ClaudeRecord, as extract: (ClaudeUserText) -> String?
+        below record: ClaudeRecord, as extract: (ClaudeUserText) -> String?,
+        limits: ChatToolPreview.Limits = ChatToolPreview.limits
     ) -> String? {
         for child in children[record.uuid] ?? [] where !consumed.contains(child.uuid) {
             let text: String
@@ -1654,7 +1672,7 @@ private struct Builder {
             }
             guard let output = extract(ClaudeUserText.classify(text)) else { continue }
             consumed.insert(child.uuid)
-            return ChatToolPreview(capping: output).text
+            return ChatToolPreview(capping: output, limits: limits).text
         }
         return nil
     }
@@ -1711,6 +1729,8 @@ private struct Builder {
         guard !answer.result.toolUseID.isEmpty else { return }
         answers[answer.result.toolUseID] = answer
     }
+
+    private static let commandOutputLimits = ChatToolPreview.expandedLimits
 
     private static func localCommandOutput(_ text: ClaudeUserText) -> String? {
         if case .localCommandOutput(let output) = text { return output }

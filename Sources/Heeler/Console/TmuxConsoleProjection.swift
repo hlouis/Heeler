@@ -513,6 +513,8 @@ final class TmuxConsoleProjection: ConsoleHostProjection {
             rows[pane.paneID]?.gridColumns = pane.width
             rows[pane.paneID]?.gridRows = pane.height
             rows[pane.paneID]?.tabLabelIsAutomatic = pane.windowRenamesAutomatically
+            rows[pane.paneID]?.foregroundCommand = pane.isDead
+                ? nil : TerminalForegroundCommand.text(arguments: pane.foregroundArguments ?? [], name: pane.command)
         }
         terminalsByPane = rows
         agentsByPane = agents
@@ -1819,7 +1821,7 @@ final class TmuxConsoleProjection: ConsoleHostProjection {
         let session = session
         let socketName = host.tmuxSocketName
         let tmuxPaths = server?.paths ?? host.tmuxPaths
-        return ChatHostFiles(
+        var files = ChatHostFiles(
             status: { path in
                 try await session.withTransport { $0.hostServices }.fileStatus(atPath: path)
             },
@@ -1843,6 +1845,10 @@ final class TmuxConsoleProjection: ConsoleHostProjection {
                 ).readUsageAccountFile()
                 return try UsageAccountFile.decode(data).directories(for: kind)
             })
+        files.scanConversations = { request in
+            try await session.withTransport { $0.hostServices }.scanConversations(request)
+        }
+        return files
     }
 
     func remoteHomeDirectory() async throws -> String {
@@ -1851,6 +1857,10 @@ final class TmuxConsoleProjection: ConsoleHostProjection {
 
     func listRemoteDirectories(at path: String) async throws -> RemoteDirectoryListing {
         try await session.withTransport { $0.hostServices }.listDirectories(at: path)
+    }
+
+    func makeRemoteDirectory(at path: String) async throws {
+        try await session.withTransport { $0.hostServices }.makeDirectories(at: path)
     }
 
     func withHostServices<Value: Sendable>(

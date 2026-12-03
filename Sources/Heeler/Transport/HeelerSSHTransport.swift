@@ -1242,6 +1242,29 @@ actor HeelerSSHTransport: Transport {
         }
     }
 
+    func makeDirectories(at path: String) async throws {
+        let timeout = requestTimeout
+        try await withHostFileClient(path: path) { client, resolvedPath in
+            var missing: [String] = []
+            var current: String? = resolvedPath
+            while let candidate = current {
+                if let status = try await client.fileStatus(at: candidate, timeout: timeout) {
+                    guard status.kind == .directory else { throw TransportError.invalidDirectoryPath(path: path) }
+                    break
+                }
+                missing.append(candidate)
+                current = RemoteHostPath.parentPath(of: candidate)
+            }
+            for directory in missing.reversed() {
+                do {
+                    try await client.createDirectory(at: directory, permissions: 0o755, timeout: timeout)
+                } catch {
+                    guard try await client.fileStatus(at: directory, timeout: timeout)?.kind == .directory else { throw error }
+                }
+            }
+        }
+    }
+
     func listFiles(_ request: RemoteFileListingRequest) async throws -> RemoteFileListing? {
         let timeout = requestTimeout
         let query = SSHSFTPEntryQuery(
@@ -1382,9 +1405,15 @@ actor HeelerSSHTransport: Transport {
     /// concurrent request timed out or was cancelled mid-packet), whereas
     /// file-level statuses like `SSH_FX_NO_SUCH_FILE` (2) and
     /// `SSH_FX_PERMISSION_DENIED` (3) leave the channel healthy.
+    ///
+    /// `SSH_FX_OK` (0) is never a server refusal: it is what
+    /// `libssh2_sftp_last_error` still reports when the failing libssh2 call
+    /// ended with a non-protocol error, such as a closed channel, so no status
+    /// arrived from the server. The handle is just as suspect as after 4..9,
+    /// and keeping it would fail every later read the same way.
     static func retiresSFTPChannel(forStatus status: UInt64) -> Bool {
         switch status {
-        case 4, 5, 6, 7, 9:
+        case 0, 4, 5, 6, 7, 9:
             true
         default:
             false
@@ -4739,6 +4768,21 @@ extension HeelerSSHTransport: HerdrCoreHostConnection {
             priority: .interactive)
         guard result.exitStatus == 0 else { return [:] }
         return try HostProcessReader.parse(stdout: result.stdout, nonce: nonce, request: request)
+    }
+
+    func scanConversations(_ request: HostConversationScan.Request) async throws -> HostConversationScan.Listing {
+        guard try await hostPlatform() == .posix else {
+            throw TransportError.hostFeatureUnavailable(feature: String(localized: "Resume Conversation"))
+        }
+        let result = try await runBoundedScript(
+            try HostConversationScan.script(request), feature: String(localized: "Resume Conversation"),
+            deadline: HostConversationScan.deadline, remoteSeconds: HostConversationScan.remoteSeconds,
+            timeoutMarkerPrefix: "__HEELER_RESUME_SCAN_TIMEOUT_", timedOut: .hostFileTimedOut,
+            priority: .interactive)
+        guard result.exitStatus == 0 else {
+            throw TransportError.hostFeatureUnavailable(feature: String(localized: "Resume Conversation"))
+        }
+        return try HostConversationScan.parse(stdout: result.stdout, request: request)
     }
 
     /// One bounded exec of a native Windows process read's command.

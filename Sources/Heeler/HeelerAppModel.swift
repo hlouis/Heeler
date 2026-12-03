@@ -50,6 +50,7 @@ final class HeelerAppModel {
     /// Which Hosts hold an older Plugin or Helper than this app carries, and
     /// the updates that bring them up (ADR 0048).
     let hostUpdates: HostUpdatesStore
+    let whatsNew = WhatsNewStore()
     let activity: AppActivityCoordinator
 
     private var isStarted = false
@@ -69,6 +70,7 @@ final class HeelerAppModel {
         sceneDirectory: AgentSceneDirectory,
         hostStore: HostStore = HostStore(),
         console: ConsoleStore = ConsoleStore(
+            followRecords: ChatFollowRecordStore(defaults: .standard),
             chatCache: FileChatTranscriptCache(), hostFileCache: HostFileCache(),
             usageWidgets: AgentUsageWidgetPublisher(),
             gitHubCache: FileGitHubListCache(),

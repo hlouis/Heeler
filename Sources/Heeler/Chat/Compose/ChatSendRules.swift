@@ -8,6 +8,7 @@ struct ChatCommand: Identifiable, Equatable, Sendable {
         /// A skill, invoked with `prefix`: `/` for Claude Code, `$` for
         /// Codex, whose prompts take skills as `$name`.
         case skill(prefix: String)
+        case conversationSwitch
     }
 
     let name: String
@@ -56,14 +57,34 @@ enum ChatCommandMenu {
         }
     }
 
-    static func commands(skills: [AgentSkill], agentIsIdle: Bool, program: ChatProgram) -> [ChatCommand] {
-        if program == .amp || program.pinsComposerToSession { return [] }
+    static let conversationSwitchName = "resume"
+
+    static func conversationSwitch(agentIsIdle: Bool, program: ChatProgram) -> ChatCommand {
+        ChatCommand(
+            name: conversationSwitchName,
+            summary: program == .agy
+                ? String(localized: "Switch to another recent conversation")
+                : String(localized: "Switch to another conversation in this directory"),
+            kind: .conversationSwitch, isEnabled: agentIsIdle)
+    }
+
+    static func commands(
+        skills: [AgentSkill], agentIsIdle: Bool, program: ChatProgram, switchesConversations: Bool = false
+    ) -> [ChatCommand] {
+        if program == .amp { return [] }
+        if program.pinsComposerToSession {
+            return switchesConversations ? [conversationSwitch(agentIsIdle: agentIsIdle, program: program)] : []
+        }
         var commands = [
             ChatCommand(
                 name: "compact", summary: String(localized: "Summarize the conversation to free up context"),
                 kind: .compact, isEnabled: agentIsIdle)
         ]
         var names: Set<String> = ["compact"]
+        if switchesConversations {
+            commands.append(conversationSwitch(agentIsIdle: agentIsIdle, program: program))
+            names.insert(conversationSwitchName)
+        }
         // Filtered before the dedupe, so a template listed first cannot
         // hide the skill of the same name.
         for skill in skills where offers(skill, for: program) && names.insert(skill.name).inserted {
@@ -277,7 +298,7 @@ struct ChatSendRules: Sendable {
         case .command(let command, let arguments):
             let prefix =
                 switch command.kind {
-                case .compact: "/"
+                case .compact, .conversationSwitch: "/"
                 case .skill(let prefix): prefix
                 }
             // `read` refuses a bare command with arguments.

@@ -55,6 +55,7 @@ struct AgentDetailHeader: View {
     /// Nil where the detail stands beside the list rather than over it.
     let onBack: (() -> Void)?
     var actions: [AgentDetailHeaderAction] = []
+    var agentActions: AgentComposerActions?
     /// Nil for a screen with one surface, such as a shell terminal.
     var surfaceSwitch: AgentDetailSurfaceSwitch?
     /// Nil for a screen that names nothing, such as a shell terminal.
@@ -116,6 +117,8 @@ struct AgentDetailHeader: View {
         }
         .padding(.leading, trailingSafeInset)
         .foregroundStyle(palette.foreground)
+        .agentCloseConfirmation(
+            controlPlacement == .verticalToolbar ? agentActions?.closeConfirmation : nil)
     }
 
     @ViewBuilder
@@ -143,7 +146,7 @@ struct AgentDetailHeader: View {
         case .floating:
             AgentDetailHeaderTrailingControls(
                 palette: palette, isExpanded: $isExpanded, actions: actions,
-                surfaceSwitch: surfaceSwitch)
+                agentActions: agentActions, surfaceSwitch: surfaceSwitch)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
                 trailingWidth = $0
             }
@@ -160,6 +163,7 @@ struct AgentDetailHeader: View {
             mark.artwork == nil ? mark.label : nil,
             title.folder,
             sessionSettings?.modelLine,
+            title.sessionID.map { "#\($0)" },
         ].compactMap { $0 }
         let largeContentText = subtitleParts.isEmpty
             ? primary : "\(primary)\n\(subtitleParts.joined(separator: " · "))"
@@ -226,6 +230,7 @@ struct AgentDetailHeader: View {
         let mark = AgentKindMark(kind: title.kind)
         let markSize: CGFloat = mark.artwork == AgentKindMark.artwork(for: .claude) ? 18 : 12
         let hasModel = !(sessionSettings?.model ?? "").isEmpty
+        let hasSessionID = title.sessionID != nil
         let offersModelMenu = !(sessionControls?.modelChoices.isEmpty ?? true)
         return VStack(spacing: 1) {
             HStack(spacing: 6) {
@@ -247,7 +252,7 @@ struct AgentDetailHeader: View {
                             .accessibilityHidden(true)
                         Text(verbatim: connection)
                     }
-                } else if title.folder != nil && hasModel {
+                } else if title.folder != nil && (hasModel || hasSessionID) {
                     ViewThatFits(in: .horizontal) {
                         subtitleRow(
                             title, mark: mark, markSize: markSize, includeFolder: true,
@@ -324,6 +329,15 @@ struct AgentDetailHeader: View {
                     .fixedSize()
                     .layoutPriority(2)
             }
+            if let sessionID = title.sessionID {
+                Text(verbatim: "·")
+                    .fixedSize()
+                    .accessibilityHidden(true)
+                Text(verbatim: "#\(sessionID)")
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+                    .accessibilityLabel(Text("session \(sessionID)"))
+            }
         }
     }
 }
@@ -357,13 +371,14 @@ struct AgentDetailHeaderBarControls: ToolbarContent {
     let palette: TerminalThemePalette
     @Binding var isExpanded: Bool
     var actions: [AgentDetailHeaderAction] = []
+    var agentActions: AgentComposerActions?
     var surfaceSwitch: AgentDetailSurfaceSwitch?
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             AgentDetailHeaderTrailingControls(
                 palette: palette, isExpanded: $isExpanded, actions: actions,
-                surfaceSwitch: surfaceSwitch)
+                agentActions: agentActions, surfaceSwitch: surfaceSwitch)
         }
         .toolbarItemBackground(.hidden)
     }
@@ -375,6 +390,7 @@ struct AgentDetailHeaderTrailingControls: View {
     let palette: TerminalThemePalette
     @Binding var isExpanded: Bool
     let actions: [AgentDetailHeaderAction]
+    var agentActions: AgentComposerActions?
     let surfaceSwitch: AgentDetailSurfaceSwitch?
 
     /// A bar button's glyph size and weight, as Show Sidebar beside these
@@ -406,7 +422,8 @@ struct AgentDetailHeaderTrailingControls: View {
     /// item that folds or unfolds the header.
     private func moreMenu(width: CGFloat) -> some View {
         Menu {
-            AgentDetailHeaderMenuItems(actions: actions, isExpanded: $isExpanded)
+            AgentDetailHeaderMenuItems(
+                actions: actions, agentActions: agentActions, isExpanded: $isExpanded)
         } label: {
             Image(systemName: "ellipsis")
                 .font(Self.glyphFont)
@@ -419,6 +436,7 @@ struct AgentDetailHeaderTrailingControls: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .accessibilityLabel("More")
+        .agentCloseConfirmation(agentActions?.closeConfirmation)
     }
 }
 
@@ -467,20 +485,31 @@ private struct AgentDetailSurfaceGlyph: View {
 /// or unfolds the header.
 private struct AgentDetailHeaderMenuItems: View {
     let actions: [AgentDetailHeaderAction]
+    let agentActions: AgentComposerActions?
     @Binding var isExpanded: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ForEach(Array(actions.enumerated()), id: \.offset) { @Sendable item in
-            MainActorContent {
-                let action = item.element
-                Button(action: action.perform) {
-                    Label(action.title, systemImage: action.systemImage)
-                    if let subtitle = action.subtitle {
-                        Text(verbatim: subtitle)
-                    }
+        let rowActions = actions.filter(\.showsInRow)
+        if !rowActions.isEmpty {
+            ControlGroup {
+                ForEach(Array(rowActions.enumerated()), id: \.offset) { @Sendable item in
+                    MainActorContent { AgentDetailHeaderMenuButton(action: item.element) }
                 }
+            }
+        }
+        ForEach(Array(actions.filter { !$0.showsInRow }.enumerated()), id: \.offset) { @Sendable item in
+            MainActorContent { AgentDetailHeaderMenuButton(action: item.element) }
+        }
+        if let agentActions {
+            Menu {
+                AgentActionMenuContent(
+                    actions: agentActions,
+                    sections: AgentActionMenuPolicy.headerAgentSections,
+                    hiddenItems: AgentActionMenuPolicy.headerAgentHiddenItems)
+            } label: {
+                Label("Agent", systemImage: "ellipsis.circle")
             }
         }
         Button(
@@ -497,11 +526,25 @@ private struct AgentDetailHeaderMenuItems: View {
     }
 }
 
+private struct AgentDetailHeaderMenuButton: View {
+    let action: AgentDetailHeaderAction
+
+    var body: some View {
+        Button(action: action.perform) {
+            Label(action.title, systemImage: action.systemImage)
+            if let subtitle = action.subtitle {
+                Text(verbatim: subtitle)
+            }
+        }
+    }
+}
+
 #if compiler(>=6.4)
 @available(iOS 27.1, *)
 private struct AgentDetailHeaderVerticalBarControls: ToolbarContent {
     @Binding var isExpanded: Bool
     let actions: [AgentDetailHeaderAction]
+    let agentActions: AgentComposerActions?
     let surfaceSwitch: AgentDetailSurfaceSwitch?
     let onBack: (() -> Void)?
 
@@ -522,7 +565,8 @@ private struct AgentDetailHeaderVerticalBarControls: ToolbarContent {
             .visibilityPriority(.high)
         }
         ToolbarOverflowMenu {
-            AgentDetailHeaderMenuItems(actions: actions, isExpanded: $isExpanded)
+            AgentDetailHeaderMenuItems(
+                actions: actions, agentActions: agentActions, isExpanded: $isExpanded)
         }
     }
 }
@@ -534,6 +578,7 @@ struct AgentDetailHeaderTitle: Equatable {
     let kind: String
     let directory: String?
     var connection: String?
+    var sessionID: String?
 
     var folder: String? { directory.map(RemoteHostPath.lastComponent(of:)) }
 }
@@ -542,11 +587,12 @@ extension AgentDetailHeaderTitle {
     /// The task title as the Console list shows it, the harness's kind for
     /// its mark, and the directory its program runs in (`agent.cwd`). Keep
     /// the home folder's name rather than shortening it to `~`.
-    init(_ agent: ConsoleAgent) {
+    init(_ agent: ConsoleAgent, sessionID: String? = nil) {
         self.init(
             title: AgentTerminalView.displayTitle(for: agent),
             kind: agent.agent.kind,
-            directory: agent.agent.cwd.isEmpty ? nil : agent.agent.cwd)
+            directory: agent.agent.cwd.isEmpty ? nil : agent.agent.cwd,
+            sessionID: sessionID?.isEmpty == false ? sessionID : nil)
     }
 
     init(hostName: String, serverKind: ServerKind?) {
@@ -579,6 +625,7 @@ struct AgentDetailHeaderAction: Identifiable {
     let title: LocalizedStringKey
     let systemImage: String
     var subtitle: String?
+    let showsInRow: Bool
     let perform: () -> Void
 
     init(
@@ -586,12 +633,14 @@ struct AgentDetailHeaderAction: Identifiable {
         title: LocalizedStringKey,
         systemImage: String,
         subtitle: String? = nil,
+        showsInRow: Bool = false,
         perform: @escaping () -> Void
     ) {
         actionID = id ?? systemImage
         self.title = title
         self.systemImage = systemImage
         self.subtitle = subtitle
+        self.showsInRow = showsInRow
         self.perform = perform
     }
 
@@ -637,6 +686,7 @@ extension View {
         palette: TerminalThemePalette,
         isExpanded: Binding<Bool>,
         actions: [AgentDetailHeaderAction],
+        agentActions: AgentComposerActions? = nil,
         surfaceSwitch: AgentDetailSurfaceSwitch? = nil,
         onBack: (() -> Void)? = nil
     ) -> some View {
@@ -644,18 +694,18 @@ extension View {
             #if compiler(>=6.4)
             if #available(iOS 27.1, *), placement == .verticalToolbar {
                 AgentDetailHeaderVerticalBarControls(
-                    isExpanded: isExpanded, actions: actions,
+                    isExpanded: isExpanded, actions: actions, agentActions: agentActions,
                     surfaceSwitch: surfaceSwitch, onBack: onBack)
             } else if placement == .horizontalToolbar {
                 AgentDetailHeaderBarControls(
                     palette: palette, isExpanded: isExpanded, actions: actions,
-                    surfaceSwitch: surfaceSwitch)
+                    agentActions: agentActions, surfaceSwitch: surfaceSwitch)
             }
             #else
             if placement == .horizontalToolbar {
                 AgentDetailHeaderBarControls(
                     palette: palette, isExpanded: isExpanded, actions: actions,
-                    surfaceSwitch: surfaceSwitch)
+                    agentActions: agentActions, surfaceSwitch: surfaceSwitch)
             }
             #endif
         }

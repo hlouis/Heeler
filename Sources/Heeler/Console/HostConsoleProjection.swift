@@ -363,7 +363,7 @@ final class HostConsoleProjection: ConsoleHostProjection {
     /// Chat's own errors, which never redial.
     func chatHostFiles() -> ChatHostFiles {
         let session = session
-        return ChatHostFiles(
+        var files = ChatHostFiles(
             status: { path in
                 try await session.withTransport { try await $0.fileStatus(atPath: path) }
             },
@@ -384,6 +384,10 @@ final class HostConsoleProjection: ConsoleHostProjection {
                 let data = try await session.withTransport { try await $0.readUsageAccountFile() }
                 return try UsageAccountFile.decode(data).directories(for: kind)
             })
+        files.scanConversations = { request in
+            try await session.withTransport { try await $0.scanConversations(request) }
+        }
+        return files
     }
 
     /// One Agent's current record, which Chat re-reads to notice a changed
@@ -539,6 +543,10 @@ final class HostConsoleProjection: ConsoleHostProjection {
             }
             return try await ssh.listDirectories(at: path)
         }
+    }
+
+    func makeRemoteDirectory(at path: String) async throws {
+        try await session.withTransport { try await $0.makeDirectories(at: path) }
     }
 
     /// Composer's one-shot delivery: prompts borrow this connection rather
@@ -1190,9 +1198,11 @@ final class HostConsoleProjection: ConsoleHostProjection {
             latestPaneChanges[pane.paneID] = (paneChangeRevision, pane)
         }
         var changed = false
-        if var row = agentsByPane[pane.paneID] {
+        if let current = agentsByPane[pane.paneID] {
+            var row = current
             row.updateDirectory(from: pane)
-            if row != agentsByPane[pane.paneID] {
+            row.updateTitles(from: pane)
+            if !row.showsSamePaneValues(as: current) {
                 agentsByPane[pane.paneID] = row
                 changed = true
             }

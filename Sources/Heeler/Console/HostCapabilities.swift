@@ -40,7 +40,7 @@ struct HostCapabilities: Equatable, Sendable {
     /// The programs Chat opens for; nil for every one it can read.
     var chatPrograms: Set<ChatProgram>?
     var readOnlyChatPrograms: Set<ChatProgram> = []
-    var requiresBoundAntigravity = false
+    var checksAntigravityChat = false
     /// A core on a native Windows machine. Its Terminals start in directories of that
     /// machine's form, and Send, staging and Chat each read it for their own rule.
     var isNativeWindowsCore = false
@@ -85,6 +85,12 @@ struct HostCapabilities: Equatable, Sendable {
 
     func offersChat(for program: ChatProgram) -> Bool {
         chat && (program != .amp || offersAmpPlugin) && (readOnlyChatPrograms.contains(program) || chatPrograms?.contains(program) != false)
+    }
+
+    func offersConversationSwitch(for program: ChatProgram) -> Bool {
+        ResumableProgram(program).switchesInPlace && composerSend && offersChat(for: program)
+            && !readOnlyChatPrograms.contains(program)
+            && !isNativeWindowsCore && !isNativeWindowsTUI && !offersWindowsFiles
     }
 
     func renameWorkspace(id: String) -> Bool {
@@ -186,7 +192,7 @@ extension HostCapabilities {
             offersWindowsFiles = coreKernel == HerdrCoreLocator.windowsKernel
             if posix {
                 offersAmpPlugin = true
-                requiresBoundAntigravity = true
+                checksAntigravityChat = true
             }
             self.rexAPIRevision = rexAPIRevision
             rexProjects = posix

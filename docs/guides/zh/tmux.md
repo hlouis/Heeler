@@ -1,4 +1,4 @@
-<!-- Translated from docs/guides/tmux.md at 5e7e903e -->
+<!-- Translated from docs/guides/tmux.md at a8f57cae -->
 # 连接 Tmux
 
 通过 SSH 将 Heeler 连接到你在 Mac 或 Linux Host 上运行的 Tmux 服务端，与 Herdr TUI 和 [Herdr Core](herdr-core.md) 并列使用。每个 Tmux socket 在 Heeler 中都是其 Host 的一个 Server，可在控制台和原生 [Chat](#chat) 中直接使用其中的会话、窗口与编程 Agent。
@@ -169,6 +169,8 @@ Heeler 连接后会在后台读取每个 Agent 的对话，因此打开 Chat 时
 - **Claude Code 桌面端 Esc 清理：** 当你在桌面端按 Esc 拒绝权限提示时自动清除 **Blocked**。
 
 在 **Hosts** 中打开该 Host，轻点它的 **Tmux** Server，再轻点 **Host Helper**，查看 **Files This Writes**，轻点 **Install**，并在 **Settings > Notifications** 下开启该 Host，具体步骤与状态说明同[连接 Herdr Core](herdr-core.md#host-helper)。移除 Host Helper 后，你已添加的 [Claude Code hooks](#claude-code-hooks) 仍会继续工作。
+
+每种通知的含义，以及收不到通知时该检查什么，参见[接收 Agent 通知与 Live Activity](notifications.md)。
 
 ## 已知限制
 

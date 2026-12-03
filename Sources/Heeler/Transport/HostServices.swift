@@ -113,12 +113,16 @@ protocol HostServices: HarnessConfigFileAccess, OpenCodeReading, HostProjectRead
     /// One absolute Host path's subdirectories, for the remote directory browser.
     func listDirectories(at path: String) async throws -> RemoteDirectoryListing
 
+    func makeDirectories(at path: String) async throws
+
     /// The Host's operating system family, known once the transport has
     /// resolved the remote environment.
     func hostPlatform() async throws -> HostPlatform
 
     /// Reads selected process facts, filtering arguments and variables on the Host.
     func readProcesses(_ request: HostProcessReader.Request) async throws -> [String: HostProcessReader.Facts]
+
+    func scanConversations(_ request: HostConversationScan.Request) async throws -> HostConversationScan.Listing
 
     /// Replaces one Host text file only while it still holds `expected`, or while
     /// there is none when `expected` is nil, and otherwise throws
@@ -201,11 +205,19 @@ extension HostServices {
         throw TransportError.hostFeatureUnavailable(feature: String(localized: "Browsing directories"))
     }
 
+    func makeDirectories(at path: String) async throws {
+        throw TransportError.hostFeatureUnavailable(feature: String(localized: "Creating directories"))
+    }
+
     func hostPlatform() async throws -> HostPlatform { .posix }
 
 
     func readProcesses(_ request: HostProcessReader.Request) async throws -> [String: HostProcessReader.Facts] {
         throw TransportError.hostFeatureUnavailable(feature: String(localized: "Process facts"))
+    }
+
+    func scanConversations(_ request: HostConversationScan.Request) async throws -> HostConversationScan.Listing {
+        throw TransportError.hostFeatureUnavailable(feature: String(localized: "Resume Conversation"))
     }
 
     /// A transport without Host commands cannot list an untracked directory.

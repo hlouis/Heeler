@@ -281,6 +281,7 @@ struct ClaudeSystemDetails: Sendable, Equatable {
     var commandRun: ChatCommandInvocation?
     /// `prompt` on a `scheduled_task_fire`: what the scheduled task asks.
     var scheduledPrompt: String?
+    var level: String?
     /// Whether `turn_duration` carried `messageCount`, as real CLI records do.
     var hasTurnMessageCount = false
     /// `turn_duration`'s `pendingWorkflowCount`, omitted when zero.
@@ -312,6 +313,15 @@ struct ClaudeAttachmentDetails: Sendable, Equatable {
     var queuedCommand: ClaudeQueuedCommand?
     /// `plan_mode` and `plan_mode_exit`.
     var planFilePath: String?
+    var taskStatus: ClaudeTaskStatus?
+}
+
+struct ClaudeTaskStatus: Sendable, Equatable {
+    var taskID: String
+    var status: String?
+    var description: String?
+    var command: String?
+    var toolUseID: String?
 }
 
 /// A `queued_command` attachment: a prompt or notification delivered while
@@ -334,6 +344,7 @@ enum ClaudeMetadata: Sendable, Equatable {
     case aiTitle(String)
     /// The legacy title source.
     case summary(String)
+    case lastPrompt(String)
     case permissionMode(String)
     case relocated(cwd: String)
     case continuedIn(sessionID: String)
@@ -361,6 +372,8 @@ enum ClaudeMetadata: Sendable, Equatable {
             self = raw.aiTitle.map(Self.aiTitle) ?? .other(type)
         case "summary":
             self = raw.summary.map(Self.summary) ?? .other(type)
+        case "last-prompt":
+            self = raw.lastPrompt.map(Self.lastPrompt) ?? .other(type)
         case "permission-mode":
             self = raw.permissionMode.map(Self.permissionMode) ?? .other(type)
         case "relocated":
@@ -433,6 +446,7 @@ extension ClaudeRecord {
                     }
                 },
                 scheduledPrompt: raw.prompt.map { String($0.prefix(Self.systemContentCap)) },
+                level: raw.level,
                 hasTurnMessageCount: raw.hasTurnMessageCount,
                 pendingWorkflowCount: raw.pendingWorkflowCount,
                 pendingBackgroundAgentCount: raw.pendingBackgroundAgentCount)
@@ -448,6 +462,11 @@ extension ClaudeRecord {
                     sourceUUID: rawAttachment.sourceUUID.flatMap { $0.isEmpty ? nil : $0 },
                     commandMode: rawAttachment.commandMode,
                     originKind: rawAttachment.origin?.kind, isMeta: rawAttachment.isMeta ?? false)
+            }
+            if attachmentType == "task_status", let taskID = rawAttachment.taskId, !taskID.isEmpty {
+                details.taskStatus = ClaudeTaskStatus(
+                    taskID: taskID, status: rawAttachment.status, description: rawAttachment.description,
+                    command: rawAttachment.shell?.command, toolUseID: rawAttachment.shell?.toolUseId)
             }
             attachment = details
         case .progress, .unknown:
@@ -655,6 +674,7 @@ private struct RawLine: Decodable {
     var customTitle: String?
     var aiTitle: String?
     var summary: String?
+    var lastPrompt: String?
     var permissionMode: String?
     var relocatedCwd: String?
     var continuedInSessionID: String?
@@ -664,6 +684,7 @@ private struct RawLine: Decodable {
     var hasTurnMessageCount = false
     var pendingWorkflowCount: Int?
     var pendingBackgroundAgentCount: Int?
+    var level: String?
 
     private enum CodingKeys: String, CodingKey {
         case type, subtype, uuid, parentUuid, logicalParentUuid, isSidechain, isMeta, teamName
@@ -672,9 +693,9 @@ private struct RawLine: Decodable {
         case interruptedMessageId
         case toolUseResult, toolDenialKind, userFeedback, toolDenialUnanswered, content
         case compactMetadata, retractedMessageUuids, originalModel, fallbackModel, commandRun, prompt
-        case attachment, customTitle, aiTitle, summary, permissionMode, relocatedCwd
+        case attachment, customTitle, aiTitle, summary, lastPrompt, permissionMode, relocatedCwd
         case continuedInSessionId, operation, cwd, timestamp
-        case messageCount, pendingWorkflowCount, pendingBackgroundAgentCount
+        case messageCount, pendingWorkflowCount, pendingBackgroundAgentCount, level
     }
 
     init(from decoder: any Decoder) throws {
@@ -724,6 +745,7 @@ private struct RawLine: Decodable {
         customTitle = c.lenient(String.self, .customTitle)
         aiTitle = c.lenient(String.self, .aiTitle)
         summary = c.lenient(String.self, .summary)
+        lastPrompt = c.lenient(String.self, .lastPrompt)
         permissionMode = c.lenient(String.self, .permissionMode)
         relocatedCwd = c.lenient(String.self, .relocatedCwd)
         continuedInSessionID = c.lenient(String.self, .continuedInSessionId)
@@ -733,6 +755,7 @@ private struct RawLine: Decodable {
         hasTurnMessageCount = c.lenient(Int.self, .messageCount) != nil
         pendingWorkflowCount = c.lenient(Int.self, .pendingWorkflowCount)
         pendingBackgroundAgentCount = c.lenient(Int.self, .pendingBackgroundAgentCount)
+        level = c.lenient(String.self, .level)
     }
 }
 
@@ -1106,9 +1129,14 @@ private struct RawAttachment: Decodable {
     var origin: RawOrigin?
     var isMeta: Bool?
     var planFilePath: String?
+    var taskId: String?
+    var status: String?
+    var description: String?
+    var shell: RawTaskShell?
 
     private enum CodingKeys: String, CodingKey {
         case type, prompt, inlinedImagePaths, commandMode, origin, isMeta, planFilePath
+        case taskId, status, description, shell
         case sourceUUID = "source_uuid"
     }
 
@@ -1122,5 +1150,22 @@ private struct RawAttachment: Decodable {
         origin = c.lenient(RawOrigin.self, .origin)
         isMeta = c.lenient(Bool.self, .isMeta)
         planFilePath = c.lenient(String.self, .planFilePath)
+        taskId = c.lenient(String.self, .taskId)
+        status = c.lenient(String.self, .status)
+        description = c.lenient(String.self, .description)
+        shell = c.lenient(RawTaskShell.self, .shell)
+    }
+}
+
+private struct RawTaskShell: Decodable {
+    var command: String?
+    var toolUseId: String?
+
+    private enum CodingKeys: String, CodingKey { case command, toolUseId }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        command = c.lenient(String.self, .command)
+        toolUseId = c.lenient(String.self, .toolUseId)
     }
 }

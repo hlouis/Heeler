@@ -23,8 +23,6 @@ struct AgentChatSurfaceView: View {
     private let isOnStage: () -> Bool
     private let onSwitch: (ConsoleAgent.ID) -> Void
     private let onClosed: () -> Void
-    private let canOpenTerminal: Bool
-    private let isOpeningTerminal: Bool
     private let openTerminal: () -> Void
     private let showChanges: (() -> Void)?
     /// Opens Files over this screen; nil hides the menu entry.
@@ -80,7 +78,9 @@ struct AgentChatSurfaceView: View {
         get { session.settingOverrides.switchingSetting }
         nonmutating set { session.settingOverrides.switchingSetting = newValue }
     }
-    private var isSwitchingSetting: Bool { switchingSetting != nil }
+    private var isSwitchingSetting: Bool {
+        switchingSetting != nil || session.settingOverrides.isSwitchingConversation
+    }
     @State private var welcomeModel: String?
     @State private var welcomeEffort: String?
     @State private var agyModels: [AgyModelCatalog.Choice] = []
@@ -94,6 +94,7 @@ struct AgentChatSurfaceView: View {
     @State private var isShowingBackgroundWork = false
     @State private var isShowingSwarm = false
     @State private var isChoosingConversation = false
+    @State private var conversationSwitch: ChatSwitchRequest?
     /// The row the Background Work sheet opened from.
     @State private var backgroundWorkFocus: String?
     /// This view's own window, for hosts without a scene root.
@@ -125,6 +126,7 @@ struct AgentChatSurfaceView: View {
     @Environment(\.detailTopChromeInset) private var topChromeInset
     @Environment(\.detailBarRow) private var barRow
     @Environment(\.detailSurfaceEdges) private var surfaceEdges
+    @Environment(WhatsNewStore.self) private var whatsNew: WhatsNewStore?
 
     init(
         agent: ConsoleAgent,
@@ -138,8 +140,6 @@ struct AgentChatSurfaceView: View {
         isOnStage: @escaping () -> Bool,
         onSwitch: @escaping (ConsoleAgent.ID) -> Void,
         onClosed: @escaping () -> Void,
-        canOpenTerminal: Bool,
-        isOpeningTerminal: Bool,
         openTerminal: @escaping () -> Void,
         showChanges: (() -> Void)?,
         showFiles: (() -> Void)? = nil,
@@ -157,8 +157,6 @@ struct AgentChatSurfaceView: View {
         self.isOnStage = isOnStage
         self.onSwitch = onSwitch
         self.onClosed = onClosed
-        self.canOpenTerminal = canOpenTerminal
-        self.isOpeningTerminal = isOpeningTerminal
         self.openTerminal = openTerminal
         self.showChanges = showChanges
         self.showFiles = showFiles
@@ -219,6 +217,7 @@ struct AgentChatSurfaceView: View {
                 || showsDroidHook
                 || ampInstall != nil
                 || isChoosingConversation
+                || conversationSwitch != nil
                 || previewedFile != nil
                 || permissionErrorMessage != nil,
             isOnStage: { @MainActor in isOnStage() },
@@ -263,6 +262,16 @@ struct AgentChatSurfaceView: View {
         .sheet(isPresented: $isChoosingConversation) {
             if let chat {
                 ChatCandidatePickerView(chat: chat, corePin: session.corePin)
+            }
+        }
+        .sheet(item: $conversationSwitch) { request in
+            if let chat {
+                ChatConversationSwitchSheet(
+                    chat: chat, program: ResumableProgram(program), corePin: session.corePin, query: request.query,
+                    blockReason: { switchRefusal },
+                    holder: { switchHolder(of: $0) },
+                    openAgent: { switchToAgent($0) },
+                    perform: { await switchConversation($0) })
             }
         }
         .fullScreenCover(item: $previewedFile) { preview in
@@ -384,6 +393,9 @@ struct AgentChatSurfaceView: View {
             guard let statuses else { return }
             composer.settleUnknownOutcomes(recorded: Set(statuses.filter { $0.value == .recorded }.keys))
         }
+        .onChange(of: conversationSwitch != nil) { _, isSwitching in
+            if isSwitching { whatsNew?.chatResumeTipDidFinish() }
+        }
         .onChange(of: showsBlockedCard) { _, isReplaced in
             if isReplaced { composer.voice.cancel() }
             guard isReplaced, composerKeyboardPresentation == .tools else { return }
@@ -421,12 +433,12 @@ struct AgentChatSurfaceView: View {
         themeColors.colorScheme ?? themeAppearance
     }
 
-    private var isBoundAntigravity: Bool {
-        program == .agy && console.capabilities(for: agent.hostID).requiresBoundAntigravity
+    private var isCheckedAntigravity: Bool {
+        program == .agy && console.capabilities(for: agent.hostID).checksAntigravityChat
     }
 
     private var isCheckingAntigravityConversation: Bool {
-        chat != nil && isBoundAntigravity && console.awaitsAntigravityCheck(agent.id)
+        chat != nil && isCheckedAntigravity && console.awaitsAntigravityCheck(agent.id)
     }
 
     private var headerStatusTitle: String? {
@@ -441,6 +453,14 @@ struct AgentChatSurfaceView: View {
     private var chatSurface: some View {
         conversation
         .overlay(alignment: .bottom) { floatingTimelineControls }
+        .overlay(alignment: .bottom) {
+            if let whatsNew, offersConversationSwitch, showsChatInput, presentation == .timeline,
+                !showsBlockedCard
+            {
+                WhatsNewChatResumeTip(store: whatsNew, keyboardInset: keyboardInset)
+                    .padding(.trailing, edgeHandleReserve)
+            }
+        }
         .overlay {
             if let workspaceDrawer {
                 let drawer = keyboardCarryingDrawer(workspaceDrawer).palette(themePalette)
@@ -512,7 +532,7 @@ struct AgentChatSurfaceView: View {
                     },
                     snippets: terminal.snippets,
                     manageSnippets: { sharedModals.isManagingSnippets = true },
-                    agentKeys: isBoundAntigravity ? nil : session.agentKeys,
+                    agentKeys: isCheckedAntigravity ? nil : session.agentKeys,
                     height: composerKeyboardLayout.availableToolsHeight)
                 .opacity(isToolsShown ? 1 : 0)
                 .disabled(!isToolsShown)
@@ -529,8 +549,9 @@ struct AgentChatSurfaceView: View {
                     isExpanded: $isBackHeaderExpanded,
                     onBack: showsBackButton && !usesVerticalToolbar ? { dismiss() } : nil,
                     actions: backHeaderActions,
+                    agentActions: composerActions,
                     surfaceSwitch: terminalSurfaceSwitch,
-                    title: AgentDetailHeaderTitle(agent),
+                    title: AgentDetailHeaderTitle(agent, sessionID: chatSessionID),
                     statusTitle: headerStatusTitle,
                     sessionSettings: sessionSettings,
                     sessionControls: sessionControls,
@@ -582,6 +603,7 @@ struct AgentChatSurfaceView: View {
             palette: themePalette,
             isExpanded: $isBackHeaderExpanded,
             actions: backHeaderActions,
+            agentActions: composerActions,
             surfaceSwitch: terminalSurfaceSwitch,
             onBack: showsBackButton && usesVerticalToolbar ? { dismiss() } : nil)
         .prioritizesVerticalDetailToolbar()
@@ -796,18 +818,6 @@ struct AgentChatSurfaceView: View {
     private var banners: some View {
         let banners = bannerContent
         return VStack(spacing: 6) {
-            if let id = chat?.droidSessionID {
-                HStack(spacing: 6) {
-                    Image(systemName: "number")
-                    Text(verbatim: id)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
-                .accessibilityLabel(Text("\(program.chatName) session \(id)"))
-            }
             if let chat, let revision = chat.blocked.droidRevision, revision.session == chat.composerSessionID {
                 @Bindable var draft = revision
                 VStack(alignment: .leading) {
@@ -922,7 +932,35 @@ struct AgentChatSurfaceView: View {
             banners.append(Banner(id: "rex-amp-read-only", systemImage: "eye", text: AmpChatProblem.readOnly.explanation,
                 actionTitle: AgentDetailSurface.terminal.showTitle, action: { showAgentTerminal() }))
         }
+        if let chat, let left = chat.leftConversation, let banner = switchBanner(left, chat: chat) {
+            banners.append(banner)
+        }
         return banners
+    }
+
+    private func switchBanner(_ left: ChatLeftConversation, chat: AgentChatStore) -> Banner? {
+        let current = chat.currentConversationID
+        let arrived = current?.caseInsensitiveCompare(left.targetID) == .orderedSame
+        let leaving = current == nil || current?.caseInsensitiveCompare(left.left.sessionID ?? "") == .orderedSame
+        guard arrived || leaving else { return nil }
+        if !arrived, left.isUnconfirmed {
+            return Banner(
+                id: "conversation-switch", systemImage: "exclamationmark.bubble",
+                text: String(localized: "Chat couldn't confirm the switch. Check the terminal."),
+                actionTitle: AgentDetailSurface.terminal.showTitle, action: { showAgentTerminal() },
+                dismiss: { chat.dismissLeftConversation() })
+        }
+        let text: String
+        if arrived {
+            text = left.left.title.map { String(localized: "Left “\($0)”") }
+                ?? String(localized: "Left the previous conversation")
+        } else {
+            text = left.targetTitle.map { String(localized: "Switching to “\($0)”…") }
+                ?? String(localized: "Switching conversations…")
+        }
+        return Banner(
+            id: "conversation-switch", systemImage: "arrow.left.arrow.right", text: text, showsProgress: !arrived,
+            dismiss: { chat.dismissLeftConversation() })
     }
 
     // MARK: Conversation
@@ -933,7 +971,7 @@ struct AgentChatSurfaceView: View {
     }
 
     private var livePresentation: ChatSurfacePresentation {
-        if chat == nil, isHostConnected, isBoundAntigravity, console.awaitsAntigravityCheck(agent.id) {
+        if chat == nil, isHostConnected, isCheckedAntigravity, console.awaitsAntigravityCheck(agent.id) {
             return .locating
         }
         return ChatSurfacePresentation(
@@ -1100,16 +1138,28 @@ struct AgentChatSurfaceView: View {
 
     /// What every Skills entry here reads: nil hides them, the `/` menu's included.
     private var skills: SkillsPaneStore? {
-        !isBoundAntigravity && console.capabilities(for: agent.hostID).readsProjects ? skillsStore : nil
+        !isCheckedAntigravity && console.capabilities(for: agent.hostID).readsProjects ? skillsStore : nil
     }
 
     /// The `/` menu: the Host's skills once loaded, plus `/compact`.
     private var commands: [ChatCommand] {
-        guard !isBoundAntigravity else { return [] }
+        let agentIsIdle = ChatAgentActivity(agent.agent.status) == .idle
+        guard !isCheckedAntigravity else {
+            return offersConversationSwitch
+                ? [ChatCommandMenu.conversationSwitch(agentIsIdle: agentIsIdle, program: program)] : []
+        }
         return ChatCommandMenu.commands(
             skills: skills?.skills ?? [],
-            agentIsIdle: ChatAgentActivity(agent.agent.status) == .idle,
-            program: program)
+            agentIsIdle: agentIsIdle,
+            program: program,
+            switchesConversations: offersConversationSwitch)
+    }
+
+    private var offersConversationSwitch: Bool {
+        guard let chat, chat.offersConversationSwitch, !console.isSavedChat(agent.id),
+            !console.hasLeftCore(session.corePin, on: agent.hostID)
+        else { return false }
+        return console.capabilities(for: agent.hostID).offersConversationSwitch(for: program)
     }
 
     private var skillNames: Set<String> {
@@ -1130,8 +1180,18 @@ struct AgentChatSurfaceView: View {
         if let chat, chat.tracksConversationDraft, !program.pinsComposerToSession {
             policy.shownDraftOwner = { chat.composerSessionID }
         }
-        if isBoundAntigravity {
+        if isCheckedAntigravity {
             policy.restrictAntigravityToMessages()
+        }
+        if offersConversationSwitch {
+            let switchRules = sendRules
+            policy.opensPicker = { draft in
+                guard case .command(let command, let arguments) = switchRules.read(draft),
+                    command.kind == .conversationSwitch
+                else { return false }
+                conversationSwitch = ChatSwitchRequest(query: arguments)
+                return true
+            }
         }
         if program == .amp {
             let connection = chat?.ampConnection
@@ -1151,7 +1211,12 @@ struct AgentChatSurfaceView: View {
         let settle = settleUnansweredSwitch
         let session = session
         let isClaude = program == .claude
+        let isSwitchingConversation = { session.settingOverrides.isSwitchingConversation }
         policy.prependingPreflight { _ in
+            if isSwitchingConversation() {
+                return .inputNotReady(
+                    String(localized: "The Agent is switching conversations. Try again in a moment."))
+            }
             if isSwitching() {
                 return .inputNotReady(
                     isClaude
@@ -1255,6 +1320,7 @@ struct AgentChatSurfaceView: View {
             headerSharesBar: headerSharesBar,
             backHeaderTop: backHeaderTop,
             statusTitle: headerStatusTitle,
+            sessionID: chatSessionID,
             sessionSettings: sessionSettings,
             isSessionControlsEnabled: isSessionControlsEnabled,
             switchingSettingRaw: switchingSetting?.rawValue,
@@ -1268,7 +1334,9 @@ struct AgentChatSurfaceView: View {
             offersTitleRename: console.offersTitleRename(for: agent),
             offersHandOff: console.offersHandOff(for: agent),
             capabilities: console.capabilities(for: agent.hostID),
-            isSavedChat: console.isSavedChat(agent.id))
+            isSavedChat: console.isSavedChat(agent.id),
+            isConfirmingClose: isConfirmingClose,
+            closeRequest: closeRequest)
     }
 
     private var composerChromeKey: ComposerChromeKey {
@@ -1283,15 +1351,10 @@ struct AgentChatSurfaceView: View {
             chromeColorScheme: chromeColorScheme,
             availableToolsHeight: composerKeyboardLayout.availableToolsHeight,
             canBeginStaging: session.staging.canBegin,
-            canOpenTerminal: canOpenTerminal,
-            isOpeningTerminal: isOpeningTerminal,
             hasChanges: showChanges != nil,
             hasSkills: skills != nil,
             commands: commands,
             capabilities: console.capabilities(for: agent.hostID),
-            removesSavedChat: console.isSavedChat(agent.id),
-            isConfirmingClose: isConfirmingClose,
-            closeRequest: closeRequest,
             sessionSettings: sessionSettings,
             isSessionControlsEnabled: isSessionControlsEnabled,
             switchingSettingRaw: switchingSetting?.rawValue,
@@ -1455,7 +1518,7 @@ struct AgentChatSurfaceView: View {
                     }
                 })
         case .agy:
-            if isBoundAntigravity, chat == nil || console.isSavedChat(agent.id) { return nil }
+            if isCheckedAntigravity, chat == nil || console.isSavedChat(agent.id) { return nil }
             let choices = agyModels.isEmpty ? AgyModelCatalog.defaultChoices : agyModels
             guard !choices.isEmpty else { return nil }
             let current = sessionSettings
@@ -1555,6 +1618,76 @@ struct AgentChatSurfaceView: View {
                 await work()
             }
         }
+    }
+
+    private var switchRefusal: String? {
+        if let refusal = ChatConversationSwitch.refusal(for: ChatAgentActivity(agent.agent.status)) { return refusal }
+        if isSwitchingSetting || isComposerSending || session.agentKeys.isRunningQueuedWork {
+            return String(localized: "Wait until what Chat is typing into the Agent's terminal is done.")
+        }
+        guard console.isHostReadyForInput(agent.hostID) else {
+            return String(localized: "The Host is not connected.")
+        }
+        return nil
+    }
+
+    private func switchHolder(of candidate: ChatSessionCandidate) -> ChatSwitchHolder? {
+        guard
+            let holder = console.agent(
+                holdingConversation: candidate.sessionID, program: program, on: agent.hostID, except: agent.id)
+        else { return nil }
+        return ChatSwitchHolder(id: holder.id, name: AgentTerminalView.displayTitle(for: holder))
+    }
+
+    private func switchConversation(_ choice: ChatSwitchChoice) async -> ChatSwitchOutcome {
+        guard let chat, offersConversationSwitch else {
+            return .refused(String(localized: "This Agent can't switch conversations from Chat."))
+        }
+        let resumable = ResumableProgram(program)
+        if let reason = switchRefusal { return .refused(reason) }
+        if let holder = switchHolder(of: choice.candidate) {
+            return .refused(
+                String(localized: "\(holder.name) already has this conversation open. Go to that Agent instead."))
+        }
+        let overrides = session.settingOverrides
+        overrides.isSwitchingConversation = true
+        defer { overrides.isSwitchingConversation = false }
+        if let reason = await settleUnansweredSwitch() { return .refused(reason) }
+        let generation = chat.conversationGeneration
+        var runner = ChatConversationSwitch(
+            program: resumable, io: chat.screenIO, activity: agentActivity,
+            mayContinue: {
+                isOnStage() && chat.conversationGeneration == generation
+                    && !session.agentKeys.isRunningQueuedWork && !isComposerSending
+            })
+        if isCheckedAntigravity {
+            guard let writeCheck = chat.composerWriteCheck(for: composer) else {
+                return .refused(AgentChatStore.rexUnconfirmedConversation)
+            }
+            let agent = agent
+            let corePin = session.corePin
+            let console = console
+            runner.sendChecked = { command in
+                await console.sendAntigravitySettingCommand(
+                    command, for: agent, keepingTo: corePin,
+                    verifying: ComposerWriteVerification(session: writeCheck, droid: nil))
+            }
+        }
+        let leaving = ChatLeftConversation.Side(sessionID: chat.currentConversationID, title: choice.leftTitle)
+        let outcome = await runner.run(to: choice.candidate.sessionID)
+        switch outcome {
+        case .switched:
+            console.leaveResume(agent.id)
+            await chat.followSwitch(
+                to: choice.candidate, in: choice.list, leaving: leaving, targetTitle: choice.title,
+                keepingTo: session.corePin)
+        case .unanswered:
+            overrides.lastSwitchHasNoAnswer = true
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        case .refused:
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
+        return outcome
     }
 
     /// After a switch whose paste or key got no answer: nothing goes until
@@ -1819,9 +1952,9 @@ struct AgentChatSurfaceView: View {
             guard isOnStage(), chat.conversationGeneration == generation,
                 !session.agentKeys.isRunningQueuedWork, activity() == .idle
             else { throw CancellationError() }
-            if isBoundAntigravity {
+            if isCheckedAntigravity {
                 guard let writeCheck = chat.composerWriteCheck(for: composer) else { throw CancellationError() }
-                let outcome = await console.sendBoundAntigravitySettingCommand(
+                let outcome = await console.sendAntigravitySettingCommand(
                     command + " ", for: agent, keepingTo: session.corePin,
                     verifying: ComposerWriteVerification(session: writeCheck, droid: nil))
                 switch outcome {
@@ -1997,7 +2130,7 @@ struct AgentChatSurfaceView: View {
                     reading: AgyBackgroundTaskStop.Transcript(chat: chat) {
                         ChatComposerEchoes.awaitsRecord(composer.messages, statuses: chat.sendStatuses)
                     },
-                    io: chat.stopScreenIO, mayContinue: { !composer.messages.contains { $0.state == .sending } })
+                    io: chat.screenIO, mayContinue: { !composer.messages.contains { $0.state == .sending } })
             else { return nil }
             return {
                 let notice = await followThrough()
@@ -2023,7 +2156,7 @@ struct AgentChatSurfaceView: View {
     /// though the store can keep the card it showed, or read an Antigravity
     /// CLI for its trust prompt as the departure clears its status.
     private var showsBlockedCard: Bool {
-        !isBoundAntigravity && showsChatInput && chat?.blocked.replacesComposer == true && console.chatDeparture(of: agent.id) == nil
+        showsChatInput && chat?.blocked.replacesComposer == true && console.chatDeparture(of: agent.id) == nil
     }
 
     /// A Blocked Agent's dialog, answered in the Composer's place, or a sign
@@ -2109,12 +2242,8 @@ struct AgentChatSurfaceView: View {
                 ? { session.pasteClipboard() } : nil,
             addFile: offers.attachments && program != .amp ? { sharedModals.isSelectingFile = true } : nil,
             showAttachLinks: {},
-            openTerminal: canOpenTerminal
-                ? {
-                    armShellTerminalKeyboardHandoffIfKeyboardIsUp()
-                    openTerminal()
-                } : nil,
-            isOpeningTerminal: isOpeningTerminal,
+            openTerminal: nil,
+            isOpeningTerminal: false,
             showChanges: showChanges,
             startAgent: offers.newAgent ? { sharedModals.isStartingAgent = true } : nil,
             manageSnippets: { sharedModals.isManagingSnippets = true },
@@ -2268,7 +2397,8 @@ struct AgentChatSurfaceView: View {
         var actions: [AgentDetailHeaderAction] = []
         if workspaceDrawer != nil {
             actions.append(AgentDetailHeaderAction(
-                id: "terminals", title: "Terminals", systemImage: "apple.terminal.on.rectangle"
+                id: "terminals", title: "Terminals", systemImage: "apple.terminal.on.rectangle",
+                showsInRow: true
             ) {
                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
                     isBackHeaderExpanded = true
@@ -2278,10 +2408,13 @@ struct AgentChatSurfaceView: View {
         }
         if let showChanges {
             actions.append(AgentDetailHeaderAction(
-                id: "changes", title: "Changes", systemImage: "arrow.triangle.branch", perform: showChanges))
+                id: "changes", title: "Changes", systemImage: "arrow.triangle.branch", showsInRow: true,
+                perform: showChanges))
         }
         if let showFiles {
-            actions.append(AgentDetailHeaderAction(id: "files", title: "Files", systemImage: "folder") {
+            actions.append(AgentDetailHeaderAction(
+                id: "files", title: "Files", systemImage: "folder", showsInRow: true
+            ) {
                 composerKeyboardDismissRequest += 1
                 showFiles()
             })
@@ -2325,7 +2458,19 @@ struct AgentChatSurfaceView: View {
                 PaneIDCopy.copy(paneID)
             })
         }
+        if let sessionID = chatSessionID {
+            actions.append(AgentDetailHeaderAction(
+                id: "copy-session-id", title: "Copy Session ID", systemImage: PaneIDCopy.symbol, subtitle: sessionID
+            ) {
+                UIPasteboard.general.string = sessionID
+            })
+        }
         return actions
+    }
+
+    private var chatSessionID: String? {
+        guard let id = chat?.droidSessionID, !id.isEmpty else { return nil }
+        return id
     }
 
     private var title: String {
@@ -2404,6 +2549,7 @@ private struct HeaderChromeKey: Equatable, Sendable {
     var headerSharesBar: Bool
     var backHeaderTop: CGFloat
     var statusTitle: String?
+    var sessionID: String?
     var sessionSettings: AgentSessionSettings?
     var isSessionControlsEnabled: Bool
     var switchingSettingRaw: Int?
@@ -2418,6 +2564,8 @@ private struct HeaderChromeKey: Equatable, Sendable {
     var offersHandOff: Bool
     var capabilities: HostCapabilities
     var isSavedChat: Bool
+    var isConfirmingClose: Bool
+    var closeRequest: AgentCloseRequest
 }
 
 private struct ComposerChromeKey: Equatable, Sendable {
@@ -2426,15 +2574,10 @@ private struct ComposerChromeKey: Equatable, Sendable {
     var chromeColorScheme: ColorScheme
     var availableToolsHeight: CGFloat
     var canBeginStaging: Bool
-    var canOpenTerminal: Bool
-    var isOpeningTerminal: Bool
     var hasChanges: Bool
     var hasSkills: Bool
     var commands: [ChatCommand]
     var capabilities: HostCapabilities
-    var removesSavedChat: Bool
-    var isConfirmingClose: Bool
-    var closeRequest: AgentCloseRequest
     var sessionSettings: AgentSessionSettings?
     var isSessionControlsEnabled: Bool
     var switchingSettingRaw: Int?

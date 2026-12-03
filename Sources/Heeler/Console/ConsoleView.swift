@@ -60,6 +60,7 @@ struct ConsoleView: View {
     @State var hostsTabGeneration = 0
     @State var settingsTabGeneration = 0
     @State var startAgentRequest: StartAgentRequest? = nil
+    @State var isResumingConversation = false
     @State var tabRename: TabRenameRequest? = nil
     @State var movePaneRequest: MovePaneRequest? = nil
     @State var handOffRequest: HandOffRequest? = nil
@@ -99,6 +100,8 @@ struct ConsoleView: View {
     @Environment(\.supportsMultipleWindows) var supportsMultipleWindows
     @Environment(\.agentSceneRouting) var sceneRouting
     @Environment(HostUpdatesStore.self) var hostUpdates: HostUpdatesStore?
+    @Environment(WhatsNewStore.self) var whatsNew: WhatsNewStore?
+    @Environment(\.openURL) var openURL
 
     init(
         hosts: HostStore,
@@ -180,6 +183,14 @@ struct ConsoleView: View {
                     updates: hostUpdates,
                     isAtRoot: usesSidebarNavigation || detailOnStage == nil,
                     isCovered: { isPresentingOverConsole }))
+            .modifier(
+                WhatsNewPrompt(
+                    store: whatsNew,
+                    isEligible: isWhatsNewPromptEligible,
+                    lastRoutedAt: { notificationRouter.lastOpenedAt },
+                    isCovered: { isPresentingOverConsole || isConsoleSheetUp },
+                    perform: performWhatsNewAction))
+            .environment(\.whatsNewResume, WhatsNewResumeAction { resumeFromWhatsNew() })
     }
 
     var hostUpdatesBadge: Text? {
@@ -259,6 +270,10 @@ struct ConsoleView: View {
                     hosts.rexCatalogLoadError == nil
                 else { return }
                 listPresentation.pruneHostFilter(keeping: consoleHosts)
+                whatsNew?.seed(isNewInstall: hosts.hosts.isEmpty)
+            }
+            .onChange(of: whatsNewContext, initial: true) { _, context in
+                whatsNew?.context = context
             }
             .environment(\.consoleCommandRegistry, commandRegistry)
             .focusedSceneValue(\.consoleCommandTarget, commandTarget)
@@ -429,7 +444,7 @@ struct ConsoleView: View {
     }
 
     func bringAgentForward(parking parked: ParkedSelection?) {
-        let ownsPresentation = startAgentRequest != nil || isStartingTerminal
+        let ownsPresentation = startAgentRequest != nil || isResumingConversation || isStartingTerminal
             || connectionDetailRequest != nil || isShowingHostIssues
             || isShowingHostsSheet || isShowingSettingsSheet
         if isPresentingOverConsole, !ownsPresentation {
@@ -446,6 +461,7 @@ struct ConsoleView: View {
         isUsageTabSelected = false
         isGitHubTabSelected = false
         startAgentRequest = nil
+        isResumingConversation = false
         isStartingTerminal = false
         connectionDetailRequest = nil
         isShowingHostIssues = false
@@ -584,13 +600,14 @@ struct ConsoleView: View {
                         },
                     agents: visibleAgentIDs,
                     isSearchFocused: focusedSearch != nil,
-                    isCovered: startAgentRequest != nil || isStartingTerminal
+                    isCovered: startAgentRequest != nil || isResumingConversation || isStartingTerminal
                         || connectionDetailRequest != nil || isShowingHostIssues
                         || isShowingHostsSheet || isShowingSettingsSheet
                         || isPresentingOverConsole,
                     inputMode: inputMode.mode,
                     navigationAnchor: agentsListAnchor,
-                    offersNewItem: offersNewItem(on: currentTab))
+                    offersNewItem: offersNewItem(on: currentTab),
+                    offersResume: offersNewItem(on: .agents))
             },
             titles: ConsoleCommandTitles(
                 listsTerminals: currentTab == .terminals,
@@ -628,7 +645,8 @@ struct ConsoleView: View {
             },
             settings: { showSettings() },
             hosts: { presentHosts() },
-            closeAgent: { clearSelection() })
+            closeAgent: { clearSelection() },
+            resumeConversation: { isResumingConversation = true })
     }
 
     var selectedItem: Binding<ConsoleSelection?> {

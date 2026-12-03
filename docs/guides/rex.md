@@ -144,7 +144,7 @@ Chat keeps a draft and staged attachments with the conversation where you prepar
 | Pi | Binds through [Heeler's extension](#pi-and-oh-my-pi), as soon as Pi starts. After `/new`, Chat checks again before it sends your next message. |
 | Oh My Pi | Binds through [Heeler's extension](#pi-and-oh-my-pi), as soon as Oh My Pi starts. Without the extension, Chat follows the conversation after its first message. After `/new`, Chat checks again before it sends your next message. |
 | OpenCode | On macOS and Linux, binds through Heeler's OpenCode plugin (offered from Chat), which tracks the foreground process's session in OpenCode's config folder. Without the plugin, use **Choose a Conversation**. |
-| Antigravity CLI | On macOS and Linux, send the first message in the Agent’s Terminal. After the foreground holds the conversation’s exclusive write lock and its official transcript is readable, open Chat to read history, send messages or attachments, and **Stop** a turn along with the background commands it started. Use that Terminal for approvals and commands. After a desktop session change, Chat waits for the new conversation to be identified. |
+| Antigravity CLI | On macOS and Linux, an `agy` started with no arguments opens Chat before its first message: answer its folder trust prompt there and send the first message from Chat. Otherwise Chat opens after the foreground holds the conversation’s exclusive write lock and its official transcript is readable. Read history, send messages or attachments, answer approvals, and **Stop** a turn along with the background commands it started. Use the Agent’s Terminal for commands. After a desktop session change, Chat waits for the new conversation to be identified. |
 | Amp | On macOS and Linux, open Chat in a running Amp terminal. Confirm **Install on This Host** or **Update on This Host** if offered. In that terminal, press **Ctrl+O**, search for **reload**, and choose **plugins › reload**. Chat follows and sends in the active thread when you switch in Amp. Use **Show Agent Terminal** to attach files, run commands, or answer a request. |
 | Other Agents | No Chat on Rex Hosts yet. They open on their terminal. On Windows, so do Codex, Antigravity CLI, Amp, OpenCode, Droid and Devin CLI. |
 
@@ -183,6 +183,8 @@ Open the Host in **Hosts**, tap its **Rex** Server, tap **Host Helper**, review 
 ## Foreground alerts
 
 In **Settings → Notifications → Rex In-App Banners**, turn on a recognized macOS or Linux Rex Server on this device. Heeler keeps that choice if the Host temporarily disconnects. Blocked and Error are included. Turn on **Include Done** for completed turns. Tap a banner to open its Agent. Switching the Server off here stops these alerts without editing its configuration. These banners show only while Heeler is open and need no Host Helper.
+
+For notifications with Heeler closed and what to check when none arrive, see [Get Agent Notifications and Live Activity](notifications.md).
 
 ## What Heeler does not do yet
 

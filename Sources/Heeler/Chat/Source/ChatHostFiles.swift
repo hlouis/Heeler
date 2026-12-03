@@ -11,6 +11,7 @@ import Foundation
 struct ChatHostFiles: Sendable {
     var queryDevin: (@Sendable (DevinSessionQuery) async throws -> DevinSessionPage)?
     var amp: AmpChatConnection?
+    var scanConversations: (@Sendable (HostConversationScan.Request) async throws -> HostConversationScan.Listing)?
     /// Stats a path, following symlinks; nil when it does not exist.
     let status: @Sendable (_ path: String) async throws -> RemoteFileStatus?
     /// Lists a directory's matching entries; nil when it does not exist.
@@ -19,7 +20,7 @@ struct ChatHostFiles: Sendable {
     let home: @Sendable () async throws -> String
     /// Reads one OpenCode session from OpenCode's database on the Host
     /// (`Transport.queryOpenCode`); nil where nothing can, as in the demo.
-    let queryOpenCode: (@Sendable (_ query: OpenCodeQuery) async throws -> OpenCodeQueryResponse)?
+    var queryOpenCode: (@Sendable (_ query: OpenCodeQuery) async throws -> OpenCodeQueryResponse)?
     /// The directories of a harness's added Accounts, from the Host's
     /// Account file: each is a config root the harness may file sessions
     /// under besides its default. Empty where the file names none.
@@ -130,6 +131,27 @@ struct ChatHostFiles: Sendable {
             length = min(limit, length * 8)
         }
     }
+
+    func listUUIDNamed(_ request: RemoteFileListingRequest) async throws -> [RemoteFileEntry]? {
+        let whole = RemoteFileListingRequest(
+            directory: request.directory, kinds: request.kinds, nameSuffixes: request.nameSuffixes,
+            nameContains: request.nameContains, maximumEntries: Self.listingEntryCap,
+            maximumScanned: Self.listingScanCap)
+        guard let listing = try await list(whole) else { return nil }
+        guard listing.truncated else { return listing.entries }
+        var entries: [RemoteFileEntry] = []
+        for digit in "0123456789abcdef" {
+            let part = RemoteFileListingRequest(
+                directory: request.directory, kinds: request.kinds, namePrefix: String(digit),
+                nameSuffixes: request.nameSuffixes, nameContains: request.nameContains,
+                maximumEntries: Self.listingEntryCap, maximumScanned: Self.listingScanCap)
+            entries += try await list(part)?.entries ?? []
+        }
+        return entries
+    }
+
+    static let listingEntryCap = 1_000
+    static let listingScanCap = 20_000
 
     enum FirstLine: Equatable, Sendable {
         case line(Data)
