@@ -174,8 +174,9 @@ package struct ChatRow: Identifiable, Sendable {
                 return ChatRowExtent(
                     textBytes: 0, blocks: 1, chrome: topSpacing + 186 + CGFloat(inlineFileRows) * 24)
             }
-            if inlineFileRows > 0 {
-                return ChatRowExtent(textBytes: 0, blocks: 1, chrome: topSpacing + 6 + CGFloat(inlineFileRows) * 24)
+            if tool.shownFilePath != nil || inlineFileRows > 0 {
+                let rows = inlineFileRows + (tool.shownFilePath == nil ? 0 : 1)
+                return ChatRowExtent(textBytes: 0, blocks: 1, chrome: topSpacing + 6 + CGFloat(rows) * 24)
             }
             return ChatRowExtent(textBytes: 0, blocks: 1, chrome: topSpacing)
         case .toolGroup(let group):
@@ -245,10 +246,10 @@ package struct ChatRow: Identifiable, Sendable {
 
     /// Whether the row holds controls besides its own disclosure, which
     /// VoiceOver must reach one by one rather than as one element: changed
-    /// files to open, a diff with View All, or an image to open.
+    /// files to open, a diff with View All, or an image or file to open.
     package var hasInnerControls: Bool {
         guard case .tool(let tool) = content else { return false }
-        if tool.imagePath != nil { return true }
+        if tool.imagePath != nil || tool.shownFilePath != nil { return true }
         guard let changes = tool.fileChanges else { return false }
         return tool.showsDiffAsOutput || !changes.files.isEmpty
     }

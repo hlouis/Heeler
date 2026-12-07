@@ -869,6 +869,10 @@ private struct ChatToolRow: View {
                 ChatImageThumbnail(path: path, thumbnails: thumbnails) { previewImage(path, $0) }
                     .padding(.leading, ChatTimelineMetrics.inlineDetailLeadingIndent)
             }
+            if let path = tool.shownFilePath {
+                ChatShownFileLine(path: path, thumbnails: thumbnails)
+                    .padding(.leading, ChatTimelineMetrics.inlineDetailLeadingIndent)
+            }
             if isExpanded, tool.hasExpandableDetails {
                 details
                     .padding(.leading, ChatTimelineMetrics.inlineDetailLeadingIndent)

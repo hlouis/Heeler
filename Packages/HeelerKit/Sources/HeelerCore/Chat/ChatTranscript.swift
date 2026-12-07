@@ -339,6 +339,9 @@ package struct ChatToolActivity: Equatable, Codable, Sendable {
     package var subagentActivity: ChatSubagentActivity?
     /// The image's absolute path on the transcript Host, never its display title.
     package var imagePath: String?
+    /// A file other than an image that the call showed the user, by its
+    /// absolute path on the transcript Host: the row offers to open it.
+    package var shownFilePath: String?
     package var kind: Kind
     /// The program's own tool name: `Bash`, `Edit`, `exec_command`.
     package var name: String
@@ -446,7 +449,7 @@ package struct ChatToolActivity: Equatable, Codable, Sendable {
     // deliberately absent: decoding leaves them unset.
     private enum CodingKeys: String, CodingKey {
         case kind, name, title, subtitle, subtitleIsProse, status, note, diff, fileChanges, exitCode, questions, callID, output
-        case subagentActivity, imagePath
+        case subagentActivity, imagePath, shownFilePath
     }
 }
 

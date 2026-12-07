@@ -89,7 +89,9 @@ package struct ClaudeToolSummary: Sendable, Equatable {
         case "ExitPlanMode":
             self.init(kind: .other, title: String(localized: "Exit plan mode"), subtitle: input.planFilePath)
         default:
-            if use.name.hasPrefix("mcp__") {
+            if let shown = ClaudeShowYourWork(use) {
+                self = shown.summary
+            } else if use.name.hasPrefix("mcp__") {
                 // `mcp__server__tool` reads as `server.tool`.
                 let parts = use.name.split(separator: "__", omittingEmptySubsequences: false).dropFirst()
                 self.init(kind: .mcp, title: parts.joined(separator: "."))
