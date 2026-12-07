@@ -512,54 +512,6 @@ private struct GitHubListTitle: ViewModifier {
     }
 }
 
-/// Crossfades the navigation bar when its title comes or goes, as a large
-/// title's collapse does: SwiftUI swaps a bar's title without animation.
-private struct BarTitleFade: UIViewRepresentable {
-    let isShown: Bool
-
-    func makeUIView(context: Context) -> FadeView { FadeView(isShown: isShown) }
-
-    func updateUIView(_ view: FadeView, context: Context) {
-        view.update(isShown: isShown)
-    }
-
-    final class FadeView: UIView {
-        private var isShown: Bool
-
-        init(isShown: Bool) {
-            self.isShown = isShown
-            super.init(frame: .zero)
-            isUserInteractionEnabled = false
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-
-        func update(isShown: Bool) {
-            guard isShown != self.isShown else { return }
-            self.isShown = isShown
-            // In the same update as the title's change, so the fade
-            // covers it.
-            guard let bar = enclosingNavigationController()?.navigationBar else { return }
-            UIView.transition(
-                with: bar, duration: 0.2,
-                options: [.transitionCrossDissolve, .allowUserInteraction, .curveEaseInOut],
-                animations: nil)
-        }
-
-        private func enclosingNavigationController() -> UINavigationController? {
-            var responder: UIResponder? = self
-            while let current = responder {
-                if let controller = current as? UIViewController, let navigation = controller.navigationController {
-                    return navigation
-                }
-                responder = current.next
-            }
-            return nil
-        }
-    }
-}
-
 /// The list's first row, where a large title would be: the kind, whose
 /// menu switches it, over the line under it and the filters; over a screen
 /// in the list's place, GitHub alone. It scrolls with the rows.
@@ -590,33 +542,14 @@ private struct GitHubHeaderTitle: View {
     let subtitle: GitHubSubtitle?
     let barBottom: CGFloat
     @Binding var isUnderBar: Bool
-    /// Out from under the bar while the bar still fades its title out.
-    @State private var waitsForBar = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        ScrollHeaderTitle(barBottom: barBottom, isUnderBar: $isUnderBar, showsSubtitle: subtitle != nil) {
             title
-                .modifier(FadesUnderBar(barBottom: barBottom, isHeld: waitsForBar))
+        } subtitle: {
             if let subtitle {
                 GitHubSubtitleText(subtitle: subtitle)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .modifier(FadesUnderBar(barBottom: barBottom, isHeld: waitsForBar))
             }
-        }
-        .accessibilityHidden(isUnderBar || waitsForBar)
-        .onGeometryChange(for: Bool.self) { proxy in
-            proxy.frame(in: .global).maxY <= barBottom
-        } action: { isUnder in
-            if isUnderBar && !isUnder { waitsForBar = true }
-            isUnderBar = isUnder
-        }
-        .task(id: isUnderBar) {
-            guard !isUnderBar, waitsForBar else { return }
-            // The bar's crossfade takes 0.2 seconds.
-            try? await Task.sleep(for: .milliseconds(220))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.15)) { waitsForBar = false }
         }
     }
 
@@ -651,26 +584,6 @@ private struct GitHubHeaderTitle: View {
 
     static func title(of kind: GitHubItem.Kind) -> Text {
         kind == .pullRequest ? Text("Pull Requests") : Text("Issues")
-    }
-}
-
-/// Fades a piece of the list's header with the scroll: opaque until its top
-/// meets the bar's bottom, clear once its bottom has passed it.
-private struct FadesUnderBar: ViewModifier {
-    let barBottom: CGFloat
-    /// Kept clear whatever the scroll, while the bar fades its own out.
-    let isHeld: Bool
-
-    func body(content: Content) -> some View {
-        let barBottom = barBottom
-        let isHeld = isHeld
-        content.visualEffect { effect, proxy in
-            guard !isHeld else { return effect.opacity(0) }
-            let frame = proxy.frame(in: .global)
-            guard frame.height > 0 else { return effect.opacity(1) }
-            let shown = min(max((frame.maxY - barBottom) / frame.height, 0), 1)
-            return effect.opacity(shown)
-        }
     }
 }
 
@@ -1189,62 +1102,6 @@ struct GitHubSubtitleLine: ViewModifier {
 
 // MARK: - Banners
 
-/// What the banner over a pull request's or an issue's detail says before
-/// iOS 26, where the line under its title says it instead.
-struct GitHubBannerText: Equatable {
-    enum Kind: Equatable {
-        case offline
-        case rateLimited(retryAt: Date?)
-        case failed
-    }
-
-    let kind: Kind
-    let title: String
-    let message: String
-
-    private init(kind: Kind, title: String, message: String) {
-        self.kind = kind
-        self.title = title
-        self.message = message
-    }
-
-    /// Over a pull request's or an issue's detail: whatever stopped its read.
-    init?(detailFailure failure: GitHubReadFailure?, isOffline: Bool, host: GitHubHost, readAt: Date?) {
-        self.init(failure: failure, isOffline: isOffline, host: host, readAt: readAt)
-    }
-
-    private init?(failure: GitHubReadFailure?, isOffline: Bool, host: GitHubHost, readAt: Date?) {
-        let read = readAt.map { GitHubReadTime($0).showing } ?? ""
-        if isOffline {
-            self.init(kind: .offline, title: String(localized: "\(host.name) is offline"), message: read)
-            return
-        }
-        switch failure {
-        case .rateLimited(let retryAt):
-            self.init(
-                kind: .rateLimited(retryAt: retryAt), title: String(localized: "GitHub's rate limit was reached"),
-                message: read)
-        case .timedOut, .failed, .notInstalled, .notSignedIn, .unsupported:
-            self.init(
-                kind: .failed, title: String(localized: "Could not read GitHub"),
-                message: failure.map(Self.message(for:)) ?? "")
-        case .offline, nil:
-            return nil
-        }
-    }
-
-    static func message(for failure: GitHubReadFailure) -> String {
-        switch failure {
-        case .failed(let words): words
-        case .timedOut: String(localized: "gh did not answer in time.")
-        case .rateLimited: String(localized: "GitHub's rate limit was reached.")
-        case .offline: String(localized: "The Host is not connected.")
-        case .notInstalled: String(localized: "gh is not installed on the Host.")
-        case .notSignedIn: String(localized: "gh is not signed in on the Host.")
-        case .unsupported: String(localized: "This Host cannot run gh for Heeler.")
-        }
-    }
-}
 
 struct GitHubBanner: View {
     let text: GitHubBannerText
@@ -1305,63 +1162,6 @@ struct GitHubBanner: View {
 
 /// When a list or a detail was read, as the line under a title, a detail's
 /// banner before iOS 26, and the Host menu say it.
-struct GitHubReadTime {
-    enum Day {
-        case today
-        case yesterday
-        case earlier(String)
-    }
-
-    let day: Day
-    let time: String
-
-    init(_ date: Date, now: Date = Date(), calendar: Calendar = .current) {
-        time = date.formatted(date: .omitted, time: .shortened)
-        if calendar.isDate(date, inSameDayAs: now) {
-            day = .today
-        } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-            calendar.isDate(date, inSameDayAs: yesterday)
-        {
-            day = .yesterday
-        } else {
-            day = .earlier(date.formatted(.dateTime.month(.abbreviated).day()))
-        }
-    }
-
-    /// "Read yesterday at 18:40", under a title, alone or after a status.
-    var read: String {
-        switch day {
-        case .today: String(localized: "Read at \(time)")
-        case .yesterday:
-            String(
-                localized: "Read yesterday at \(time)",
-                comment: "Under a GitHub title, alone or after a Host's status: when the list or item shown was read.")
-        case .earlier(let date):
-            String(
-                localized: "Read on \(date) at \(time)",
-                comment: "Under a GitHub title, alone or after a Host's status: when the list or item shown was read.")
-        }
-    }
-
-    /// "Showing what was read at 14:05."
-    var showing: String {
-        switch day {
-        case .today: String(localized: "Showing what was read at \(time).")
-        case .yesterday: String(localized: "Showing what was read yesterday at \(time).")
-        case .earlier(let date): String(localized: "Showing what was read on \(date) at \(time).")
-        }
-    }
-
-    /// "Offline, read yesterday", in the Host menu.
-    var offline: String {
-        switch day {
-        case .today: String(localized: "Offline, read at \(time)")
-        case .yesterday: String(localized: "Offline, read yesterday")
-        case .earlier(let date): String(localized: "Offline, read on \(date)")
-        }
-    }
-}
-
 // MARK: - Host menu
 
 /// The Host the tab reads, with what each Host's gh last said. While the

@@ -1,64 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The program an Agent runs, as its row leads with it: the program's own
-/// mark (lobe-icons, see Acknowledgements) where Heeler ships one, else the
-/// first letter of the name notifications use. VoiceOver hears that name.
-struct AgentKindMark: Equatable, Sendable {
-    /// The name notifications use (`AgentNotificationIdentity.kindLabel`).
-    let label: String
-    /// Nil for a kind without a mark, which shows `monogram` instead.
-    let artwork: Artwork?
-
-    struct Artwork: Hashable, Sendable {
-        /// The one-color mark, a template image.
-        let template: String
-        /// The program's own colors, where they read on a tile; elsewhere
-        /// the tile shows `template` in the label color.
-        let art: String?
-        /// The color the status ring style tints `template` with, or nil
-        /// for the label color.
-        let tint: Tint?
-
-        fileprivate init(_ kind: SupportedAgentKind, art: Bool = false, tint: Tint? = nil) {
-            template = "AgentMark/\(kind.rawValue)"
-            self.art = art ? "AgentArt/\(kind.rawValue)" : nil
-            self.tint = tint
-        }
-    }
-
-    /// A brand color per appearance, lifted or darkened where the brand's
-    /// own sits too close to the avatar's disc.
-    struct Tint: Hashable, Sendable {
-        let light: UInt32
-        let dark: UInt32
-
-        init(_ light: UInt32, dark: UInt32? = nil) {
-            self.light = light
-            self.dark = dark ?? light
-        }
-    }
-
-    init(kind: SupportedAgentKind) {
-        label = AgentNotificationIdentity.kindLabel(kind.rawValue)
-        artwork = Self.artwork(for: kind)
-    }
-
-    init(kind: String) {
-        label = AgentNotificationIdentity.kindLabel(kind)
-        artwork = SupportedAgentKind(
-            rawValue: kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        ).flatMap(Self.artwork(for:))
-    }
-
-    /// Centered 18x18 glyph with symmetric 5pt horizontal sidebearings so a
-    /// closed `Form` `Picker` value has a space's width before the title while
-    /// `UIMenu`'s trailing icon column stays centered.
-    static let menuImageSize = CGSize(width: 28, height: 20)
-
-    /// Flattened at menu glyph size for `UIMenu` and `Picker` rows, which take
-    /// a single `UIImage`: the program's art or brand tint where available,
-    /// its template mark in the label color, or its initial in a circle.
+extension AgentKindMark {
     @MainActor
     func menuImage(style: UIUserInterfaceStyle) -> UIImage {
         let resolved: UIUserInterfaceStyle = style == .dark ? .dark : .light
@@ -142,37 +85,8 @@ struct AgentKindMark: Equatable, Sendable {
             width: size.width,
             height: size.height)
     }
-
-    /// The first letter of the name, for a kind without a mark.
-    var monogram: String { label.first.map { String($0).uppercased() } ?? "?" }
-
-    /// Whether the mark names the program itself, so a row need not spell
-    /// the kind out.
-    static func names(kind: String) -> Bool { AgentKindMark(kind: kind).artwork != nil }
-
-    /// Exhaustive, so a kind added to `SupportedAgentKind` decides on a mark.
-    static func artwork(for kind: SupportedAgentKind) -> Artwork? {
-        switch kind {
-        case .claude: Artwork(kind, art: true, tint: Tint(0xD97757))
-        case .codex: Artwork(kind, art: true, tint: Tint(0x5B6CFF))
-        case .gemini: Artwork(kind, art: true, tint: Tint(0x207CFE))
-        case .amp: Artwork(kind, art: true, tint: Tint(0xF34E3F))
-        case .antigravity: Artwork(kind, art: true, tint: Tint(0x3186FF))
-        case .devin: Artwork(kind, art: true, tint: Tint(0x0294DE))
-        // Kimi's color art is drawn for a dark ground; on a light tile only
-        // its dot shows, so the tile keeps the one-color mark.
-        case .kimi: Artwork(kind, tint: Tint(0x1783FF))
-        case .kiro: Artwork(kind, art: true, tint: Tint(0x9046FF, dark: 0x9955FF))
-        case .qwen: Artwork(kind, art: true, tint: Tint(0x6336E7, dark: 0x8866ED))
-        case .qodercli: Artwork(kind, art: true, tint: Tint(0x20A646, dark: 0x2ADB5C))
-        case .pi: Artwork(kind, art: true, tint: Tint(0x4D9ABF, dark: 0x5EB0D8))
-        case .omp: Artwork(kind, art: true, tint: Tint(0x9B4DFF, dark: 0xAD6BFF))
-        case .opencode, .cursor, .copilot, .cline, .grok, .kilo, .mastracode, .hermes:
-            Artwork(kind)
-        case .droid, .maki, .muse: nil
-        }
-    }
 }
+
 
 /// The mark at `size` points: the program's colors on a tile, its one-color
 /// mark in the ring style's tint, or the monogram.
@@ -285,6 +199,7 @@ struct AgentStatusAvatar: View {
             AgentKindMarkImage(
                 mark: mark, size: (disc * 0.68).rounded(), monogramSize: disc / 2, isTinted: true)
             ring
+                .frame(width: diameter, height: diameter)
         }
         .frame(width: diameter, height: diameter)
     }
@@ -328,37 +243,75 @@ struct AgentWorkingArc: View {
     @Environment(\.isSidebarListShown) private var isSidebarListShown
 
     var body: some View {
-        AgentWorkingArcLayerView(
+        SpinningArcLayerView(
             lineWidth: lineWidth,
+            strokeColor: AgentStatus.working.inkUIColor,
+            startAngle: CGFloat(-50.0 * .pi / 180.0),
+            trimFraction: 0.72,
+            period: 1.2,
             isSpinning: !reduceMotion && scenePhase == .active && isSidebarListShown)
     }
 }
 
-private struct AgentWorkingArcLayerView: UIViewRepresentable {
+struct SpinningArcLayerView: UIViewRepresentable {
     let lineWidth: CGFloat
+    let strokeColor: UIColor
+    let startAngle: CGFloat
+    let trimFraction: CGFloat
+    let period: CFTimeInterval
     let isSpinning: Bool
 
     func makeUIView(context: Context) -> ArcView {
-        ArcView(lineWidth: lineWidth, isSpinning: isSpinning)
+        ArcView(
+            lineWidth: lineWidth,
+            strokeColor: strokeColor,
+            startAngle: startAngle,
+            trimFraction: trimFraction,
+            period: period,
+            isSpinning: isSpinning)
     }
 
     func updateUIView(_ view: ArcView, context: Context) {
-        view.configure(lineWidth: lineWidth, isSpinning: isSpinning)
+        view.configure(
+            lineWidth: lineWidth,
+            strokeColor: strokeColor,
+            startAngle: startAngle,
+            trimFraction: trimFraction,
+            period: period,
+            isSpinning: isSpinning)
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize, uiView: ArcView, context: Context
+    ) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
     }
 
     final class ArcView: UIView {
-        private static let period: CFTimeInterval = 1.2
-        private static let animationKey = "heeler.workingArc.spin"
-        private static let startAngle = CGFloat(-50.0 * .pi / 180.0)
-        private static let endAngle = CGFloat((-50.0 + 0.72 * 360.0) * .pi / 180.0)
+        private static let animationKey = "heeler.spinningArc.spin"
 
         private let shapeLayer = CAShapeLayer()
         private var lineWidth: CGFloat
+        private var strokeColor: UIColor
+        private var startAngle: CGFloat
+        private var trimFraction: CGFloat
+        private var period: CFTimeInterval
         private var isSpinning: Bool
         private var lastBoundsSize: CGSize = .zero
 
-        init(lineWidth: CGFloat, isSpinning: Bool) {
+        init(
+            lineWidth: CGFloat,
+            strokeColor: UIColor,
+            startAngle: CGFloat,
+            trimFraction: CGFloat,
+            period: CFTimeInterval,
+            isSpinning: Bool
+        ) {
             self.lineWidth = lineWidth
+            self.strokeColor = strokeColor
+            self.startAngle = startAngle
+            self.trimFraction = trimFraction
+            self.period = period
             self.isSpinning = isSpinning
             super.init(frame: .zero)
             isUserInteractionEnabled = false
@@ -379,12 +332,33 @@ private struct AgentWorkingArcLayerView: UIViewRepresentable {
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
-        func configure(lineWidth: CGFloat, isSpinning: Bool) {
-            if self.lineWidth != lineWidth {
+        func configure(
+            lineWidth: CGFloat,
+            strokeColor: UIColor,
+            startAngle: CGFloat,
+            trimFraction: CGFloat,
+            period: CFTimeInterval,
+            isSpinning: Bool
+        ) {
+            if self.lineWidth != lineWidth
+                || self.startAngle != startAngle
+                || self.trimFraction != trimFraction
+            {
                 self.lineWidth = lineWidth
+                self.startAngle = startAngle
+                self.trimFraction = trimFraction
                 shapeLayer.lineWidth = lineWidth
                 lastBoundsSize = .zero
                 setNeedsLayout()
+            }
+            if self.strokeColor !== strokeColor && !self.strokeColor.isEqual(strokeColor) {
+                self.strokeColor = strokeColor
+                updateStrokeColor()
+            }
+            if self.period != period {
+                self.period = period
+                shapeLayer.removeAnimation(forKey: Self.animationKey)
+                syncAnimation()
             }
             if self.isSpinning != isSpinning {
                 self.isSpinning = isSpinning
@@ -406,11 +380,12 @@ private struct AgentWorkingArcLayerView: UIViewRepresentable {
             shapeLayer.frame = bounds
             let radius = max(0, min(bounds.width, bounds.height) / 2 - lineWidth / 2)
             let center = CGPoint(x: bounds.midX, y: bounds.midY)
+            let endAngle = startAngle + trimFraction * .pi * 2
             shapeLayer.path = UIBezierPath(
                 arcCenter: center,
                 radius: radius,
-                startAngle: Self.startAngle,
-                endAngle: Self.endAngle,
+                startAngle: startAngle,
+                endAngle: endAngle,
                 clockwise: true
             ).cgPath
             CATransaction.commit()
@@ -418,23 +393,24 @@ private struct AgentWorkingArcLayerView: UIViewRepresentable {
         }
 
         private func updateStrokeColor() {
-            shapeLayer.strokeColor = AgentStatus.working.inkUIColor
+            shapeLayer.strokeColor = strokeColor
                 .resolvedColor(with: traitCollection).cgColor
         }
 
         private func syncAnimation() {
-            let shouldAnimate = isSpinning && window != nil && bounds.width > 0 && bounds.height > 0
+            let shouldAnimate =
+                isSpinning && window != nil && bounds.width > 0 && bounds.height > 0 && period > 0
             if shouldAnimate {
                 guard shapeLayer.animation(forKey: Self.animationKey) == nil else { return }
                 let spin = CABasicAnimation(keyPath: "transform.rotation.z")
                 spin.fromValue = 0.0
                 spin.toValue = Double.pi * 2
-                spin.duration = Self.period
+                spin.duration = period
                 spin.repeatCount = .infinity
                 spin.isRemovedOnCompletion = false
                 let mediaNow = CACurrentMediaTime()
                 let layerNow = shapeLayer.convertTime(mediaNow, from: nil)
-                let phase = mediaNow.truncatingRemainder(dividingBy: Self.period)
+                let phase = mediaNow.truncatingRemainder(dividingBy: period)
                 spin.beginTime = layerNow - phase
                 shapeLayer.add(spin, forKey: Self.animationKey)
             } else if shapeLayer.animation(forKey: Self.animationKey) != nil {

@@ -1,5 +1,5 @@
 {
-  "version": "0.5.16",
+  "version": "0.5.21",
   "files": [
     {
       "path": "core/agent-rule.js",
@@ -43,7 +43,7 @@
     },
     {
       "path": "extensions/heeler-session.js",
-      "sha256": "62443c3f16897fe9876d25909b590e4795e4f79ab379a062ac6f5a89e2fc9441"
+      "sha256": "ea6d6971724b02e1f4ba26f966d5aca5ed76a1a70324b5ac5361c486d4ee3f39"
     },
     {
       "path": "extensions/opencode/index.js",
@@ -55,19 +55,19 @@
     },
     {
       "path": "extensions/opencode/tui.js",
-      "sha256": "1440f8ccf401e23ee72b631689d0918a2529ccf420bb5a61e3e76f79af7c0e72"
+      "sha256": "ddc78a8e3318a14561346c76ff5882835974abadfa5cc2db294a510e7fe1510c"
     },
     {
       "path": "main.js",
-      "sha256": "7b0c9f143900c1ce4c530dcbad4e7be2796b44edcd86c7796573f18ab65b199a"
+      "sha256": "422d0dc3b57594011e032121e58c7bc1dd5ce4d5021d3f07d77a2a380da58375"
     },
     {
       "path": "notifications/activity.js",
-      "sha256": "0a89f18e7b285d39716fdc74a18e47ac499bc68dc36c37e89b07332d56c27e7a"
+      "sha256": "ae16d59f1ebd6767bc3bc697adde77c0b20bd81fbb9b003dcdd048f322202183"
     },
     {
       "path": "notifications/notifier.js",
-      "sha256": "3667d0e51fdf8dd520fe15590897d1ef0f829836e3c225c0c22c7ac70bc6c36f"
+      "sha256": "65b251944bb591a3f136313407ab6a6c8a68e7ff40825cf3be52ee98e505cfd2"
     },
     {
       "path": "notifications/seen-marks.js",
@@ -79,7 +79,7 @@
     },
     {
       "path": "rex/client.js",
-      "sha256": "657b833a21b67aac386047bd74f627fe464cb3c101b26cc60599ee64e19fb1ff"
+      "sha256": "3bce1abead9b494ad49a009855efc7828167b0c76860d699599cbd2d7a76c946"
     },
     {
       "path": "rex/follower.js",
@@ -127,7 +127,7 @@
     },
     {
       "path": "shared/notification-config.js",
-      "sha256": "40fc8dfc11a344159c4146c48a33625da88b586e738b9010361e9ab7c68b3e93"
+      "sha256": "6e09b48a5f74a550529231b5ceacc88056e54a175701790ce2c1389de13a4c4e"
     },
     {
       "path": "shared/notification-envelope.js",
@@ -143,7 +143,7 @@
     },
     {
       "path": "shared/usage/accounts.js",
-      "sha256": "70c3ad9b25657d5454eedf1fcc6971f65c332763b5b7ab186bf0541197371d24"
+      "sha256": "0032fee4074611a725c769cbd5c87e7334e09f90fad26419b76bbc8c35b34b45"
     },
     {
       "path": "shared/usage/agent-directories.js",
@@ -151,35 +151,35 @@
     },
     {
       "path": "shared/usage/agy-limits.js",
-      "sha256": "99ea7b672053dc903938ac331309f6aa165d212fb8b1a01d87285476534aa3e6"
+      "sha256": "5f42b17df9cc5e2fa337cf33abe6ab164aff798d38a76250e312e700d80c9191"
     },
     {
       "path": "shared/usage/agy-scanner.js",
-      "sha256": "4a27766357443ce1f559a7583b31a3d12273d0eb404db3479e501e0b735091ca"
+      "sha256": "1e846704f2402349e094dd2d7292a54e8d1091f95456903a662ee395584030d3"
     },
     {
       "path": "shared/usage/buckets.js",
-      "sha256": "4e5b9ea8fdf5730d988d10e935948a9ffd4e67974396bef2c731b999dd050d00"
+      "sha256": "9061e36effe9114139df3570494906e0f7fa96e2d0544861f401c733eb9737bd"
     },
     {
       "path": "shared/usage/cache.js",
-      "sha256": "8cd8c169dfed6cdc505a87e1f050a1e6252c4e7f20437f7d4f27416b7fd934aa"
+      "sha256": "3ad0ca5ef2a04e7be7ac421523c299a93d62325da29a716cf6e13aefb30bb7f0"
     },
     {
       "path": "shared/usage/checkpoint.js",
-      "sha256": "df3dbfd3c6c36943b56feefe52f723b840af65f6b8c682600172e09f005e43b7"
+      "sha256": "f55d3f9b9e1515e60c76a89a0119a113654b8486230bc6921c6c20a40f081992"
     },
     {
       "path": "shared/usage/claude-limits.js",
-      "sha256": "2c2d8f979314ef78203698884babcc52aa81455965bb366422998e3982bbeb4d"
+      "sha256": "74ac7a5a7ce5855bd6cf70f8194d7fbdfd696b2c92af8e57d19f089cc2541cfb"
     },
     {
       "path": "shared/usage/claude-scanner.js",
-      "sha256": "07a220f8c11b5c9d92b65e02de793f2ae432547d43866659276316ef659d9ddd"
+      "sha256": "107d7bfc2453bf17e256f05f0299a53f9cffc6c0fed088e2737316e94570005d"
     },
     {
       "path": "shared/usage/codex-files.js",
-      "sha256": "d20ac4dbbac0355059213d9a178a7d37054215b4ee2b8862933a4f8bd8eb1c0e"
+      "sha256": "a4507bbd63b73d1dbb0ff3e941db4c73a4e155763baa6cd33c5e15a0b616cce3"
     },
     {
       "path": "shared/usage/codex-limits.js",
@@ -191,11 +191,19 @@
     },
     {
       "path": "shared/usage/json-lines.js",
-      "sha256": "0e5ed1151e673118ed55232d5f8054307225a1a36a69fd3c760a2705580bf720"
+      "sha256": "76ba64b9d127e38759ee2262cadc45be37ef7d8b38c5b4d866920cccc021de31"
     },
     {
       "path": "shared/usage/limits-process.js",
       "sha256": "4910c81cc9fb46ae7b161f86ff19aa06d08b7480930fa03ce601b4eeb2672c59"
+    },
+    {
+      "path": "shared/usage/limits-snapshot.js",
+      "sha256": "51a03549d7c8a376bd1f9674f0889318b2aab1c90330dcdcde9f9cf4c5a5be53"
+    },
+    {
+      "path": "shared/usage/limits-worker.js",
+      "sha256": "a3fc662ad861974278481977ed4d1624e4e59631c8e4154d8e8f6cc47c1e1079"
     },
     {
       "path": "shared/usage/pricing.LICENSE",
@@ -207,7 +215,7 @@
     },
     {
       "path": "shared/usage/pricing.json",
-      "sha256": "0a5539718e0a529f859f26709330783f4cb38d81737af9ab8545a2f4eed2430e"
+      "sha256": "685fc14bfe57360cecced84fc7f29656460fdfb4eecaf76dc7f82c66cbfd94fc"
     },
     {
       "path": "shared/usage/process-environment.js",
@@ -219,31 +227,39 @@
     },
     {
       "path": "shared/usage/query.js",
-      "sha256": "75e42952be87078e4c0cffffadf844fad27a97e4c63c8c670793b68f960c7559"
+      "sha256": "2230660f1e47eb61684cf1ddb886cfd3115fccd3453d0c438076e53b54942da3"
+    },
+    {
+      "path": "shared/usage/repositories.js",
+      "sha256": "6826dab4c0904dac14eda0fcb74f8d9901aa80dc10403d96b7d61a10baba31f1"
     },
     {
       "path": "shared/usage/runtime-record.js",
       "sha256": "c9d3f079f41562f7034766cf32caf0a03a49b8a9b7d9d2870f17b947fd12e9f7"
     },
     {
+      "path": "shared/usage/scan-worker.js",
+      "sha256": "6305b04d2ee67e56ee084608a651ce2813fcc49e19a6ce92e34e29785ce94dde"
+    },
+    {
       "path": "shared/usage/worker.js",
-      "sha256": "8d99fc8482e726ac2a085f5febbb72329a3d2fb664fc32a39bbce276992e6f03"
+      "sha256": "62575d743acd20770c36292e826b06cb9c2564b4f544fbbbaf00c401b8f9a882"
     },
     {
       "path": "tmux/client.js",
-      "sha256": "7c1a28d2a6bb7045324808ef807389983306e15e8a0faacaedd012b239459869"
+      "sha256": "f57dbcc8f347d7902934e0624af6fc86c0dfd823e57e11a86750be40d67c65ba"
     },
     {
       "path": "tmux/follower.js",
-      "sha256": "14cb2112ec6f3afdf476434749c3dfed44359c778cfbf317c43d5587291e15fc"
+      "sha256": "7ebc4fa9ddad4721d70007d0c2ad652cc242557089b59c9546a1faf42e84f1cb"
     },
     {
       "path": "tmux/foreground.js",
-      "sha256": "ce039582874471e5c36e33f4de272b8d7c63d5dab30e58700c95e20f41ea4469"
+      "sha256": "c53b7fa23c4528ff28341e8946bf496e00e780b3be55545e97745d315145fa9d"
     },
     {
       "path": "tmux/osc7501.js",
-      "sha256": "e0f6fd597e1ca8d76a2d2ee2f5455f9bb92b7fb183297af4e55f4fc45525a004"
+      "sha256": "269c7d18628a98cbade1f73e0779665b482c0f9f0b259ca08c5e9f5a454e6005"
     },
     {
       "path": "tmux/pipe-pane-worker.js",
@@ -274,28 +290,32 @@
       "sha256": "aedf934871a23be7a5bf6d3ab5eaa169f58551996f7e491b806a1ba6a5f3ffa1"
     },
     {
-      "path": "usage-agy-reader.js",
-      "sha256": "70105a7e43b4d48d165224aeb8020e40b389652f1851d0d5be75e23e6f62f916"
+      "path": "usage-limits-reader.js",
+      "sha256": "f2e29ae6b5044e7d9c929d3469fb65d581e25964fa84fafc750f83567338cd04"
+    },
+    {
+      "path": "usage-limits-worker.js",
+      "sha256": "36d43cd40283375213634c809ce3f4b837788ed54ebeb9325373a5983103323d"
     },
     {
       "path": "usage-query.js",
-      "sha256": "412679156afb1fd3fb7715ea76915b94e09f08839198b735e690777624e76257"
+      "sha256": "423c4c14a7f86b9d20d703cb310c1ad64a559d66b346727c9f67c7eddb5222f9"
     },
     {
       "path": "usage-worker.js",
-      "sha256": "7ca26937b999fa29b4ecece05b02d73e133a4d98fbab36357468c3b6483ca8bb"
+      "sha256": "d8b7219b0f111c913c1525a9bf19f0456e7d90a76c04243d0a29b234617861cf"
     },
     {
       "path": "usage/account-agent.js",
       "sha256": "4b1defe1528103f7ed884b778bbbe282529391b09d91dba62204aa17baaae26e"
     },
     {
-      "path": "usage/agy-limits-desktop.js",
-      "sha256": "7f2fd01a371f0e77781feb63d28ca5f4c1f56bb7cb323e4bfd383810b621541f"
-    },
-    {
       "path": "usage/layout.js",
       "sha256": "911c0625d08348c6ec063197ff09e2f005567a6e316ca80c64cd807b89e6e730"
+    },
+    {
+      "path": "usage/limits-desktop.js",
+      "sha256": "4ee6e92a3ab43de523ed0fa1d609f6b52b5bfdcb2bdddb12e7305264e842f64f"
     },
     {
       "path": "usage/recorder.js",
@@ -307,7 +327,7 @@
     },
     {
       "path": "version.json",
-      "sha256": "d0a1ad57dc76ddddd0f07db143dbf233e9e0deaa52528ec1507186d95610cb64"
+      "sha256": "303c776ecfed64e3851a28cf2bf69503d94f2e7f502c6040cc88de38beddddea"
     }
   ]
 }

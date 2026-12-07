@@ -306,26 +306,25 @@ public final class SSHConnection: Sendable {
     public func execute(
         _ command: String,
         input: Data = Data(),
-        timeout: Duration
+        timeout: Duration,
+        interactive: Bool = false
     ) async throws -> SSHExecResult {
-        try await driver.execute(command: command, input: input, timeout: timeout)
+        try await driver.execute(command: command, input: input, timeout: timeout, interactive: interactive)
     }
 
-    /// Opens one SSH session channel, sends exactly one newline-terminated
-    /// input line, reads one bounded newline-terminated stdout response, and
-    /// closes the channel. This is for forced-command request/response
-    /// protocols whose process lifetime must not control the caller's bound.
     public func executeResponseLine(
         _ command: String,
         input: Data,
         maximumResponseBytes: Int,
-        timeout: Duration
+        timeout: Duration,
+        interactive: Bool = false
     ) async throws -> Data {
         try await driver.executeResponseLine(
             command: command,
             input: input,
             maximumResponseBytes: maximumResponseBytes,
-            timeout: timeout)
+            timeout: timeout,
+            interactive: interactive)
     }
 
     /// Opens one SSH session channel, requests the configured PTY, and then
@@ -352,9 +351,10 @@ public final class SSHConnection: Sendable {
     /// window while the caller reads a stdout protocol.
     public func openExec(
         command: String,
-        timeout: Duration
+        timeout: Duration,
+        interactive: Bool = true
     ) async throws -> SSHExecChannel {
-        try await driver.openExec(command: command, timeout: timeout)
+        try await driver.openExec(command: command, timeout: timeout, interactive: interactive)
     }
 
     /// Opens one direct-streamlocal channel, writes one request, reads one
@@ -368,16 +368,20 @@ public final class SSHConnection: Sendable {
         request: Data,
         maximumResponseBytes: Int = 1_048_576,
         timeout: Duration,
+        interactive: Bool = false,
         beforeRequestWrite: (@Sendable () async throws -> Void)? = nil,
-        onRequestWritten: (@Sendable () async -> Void)? = nil
+        onRequestWritten: (@Sendable () async -> Void)? = nil,
+        onChannelClosed: (@Sendable () async -> Void)? = nil
     ) async throws -> Data {
         try await driver.exchangeStreamLocal(
             socketPath: socketPath,
             request: request,
             maximumResponseBytes: maximumResponseBytes,
             timeout: timeout,
+            interactive: interactive,
             beforeRequestWrite: beforeRequestWrite,
-            onRequestWritten: onRequestWritten)
+            onRequestWritten: onRequestWritten,
+            onChannelClosed: onChannelClosed)
     }
 
     /// Opens one long-lived direct-streamlocal channel. The returned handle
@@ -385,31 +389,30 @@ public final class SSHConnection: Sendable {
     /// when native teardown succeeds.
     public func openStreamLocal(
         socketPath: String,
-        timeout: Duration
+        timeout: Duration,
+        interactive: Bool = true
     ) async throws -> SSHStreamLocalChannel {
         try await driver.openStreamLocal(
             socketPath: socketPath,
-            timeout: timeout)
+            timeout: timeout,
+            interactive: interactive)
     }
 
-    /// Opens one long-lived direct-tcpip channel to `endpoint` as the server
-    /// reaches it, beside this connection's other channels. A server that
-    /// forbids forwarding throws `forwardingDenied` and one that could not
-    /// connect throws `targetUnreachable`; either leaves this connection
-    /// reusable, as does closing the returned handle.
     public func openDirectTCPIPStream(
         endpoint: SSHEndpoint,
-        timeout: Duration
+        timeout: Duration,
+        interactive: Bool = false
     ) async throws -> SSHDirectTCPIPChannel {
         try await driver.openDirectTCPIPStream(
             endpoint: endpoint,
-            timeout: timeout)
+            timeout: timeout,
+            interactive: interactive)
     }
 
     /// Opens the package's deliberately small SFTP surface on one SSH session
     /// channel. Closing the returned client leaves this connection reusable.
-    public func openSFTP(timeout: Duration) async throws -> SSHSFTPClient {
-        try await driver.openSFTP(timeout: timeout)
+    public func openSFTP(timeout: Duration, interactive: Bool = false) async throws -> SSHSFTPClient {
+        try await driver.openSFTP(timeout: timeout, interactive: interactive)
     }
 
     /// Whether this session still has a live native connection that can
@@ -417,6 +420,15 @@ public final class SSHConnection: Sendable {
     /// this false before the app can reuse the connection.
     public var isConnected: Bool {
         get async { await driver.isReusable }
+    }
+
+    public func probeLiveness(
+        recentActivityWindow: Duration = .seconds(3),
+        timeout: Duration = .seconds(8)
+    ) async -> Bool {
+        await driver.probeLiveness(
+            recentActivityWindow: recentActivityWindow,
+            timeout: timeout)
     }
 
 #if DEBUG

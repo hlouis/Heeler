@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct AgentSurfaceModalState {
     var isSelectingPhoto = false
+    var isTakingPhoto = false
     var isSelectingFile = false
     var selectedPhotos: [PhotosPickerItem] = []
     var isStartingAgent = false
@@ -21,6 +22,7 @@ struct AgentSurfaceModalState {
 
     var isPresenting: Bool {
         isSelectingPhoto
+            || isTakingPhoto
             || isSelectingFile
             || isStartingAgent
             || tabRename != nil
@@ -46,6 +48,7 @@ struct AgentSurfaceSheetsModifier: ViewModifier {
     let session: AgentComposerSession
     let skills: SkillsPaneStore?
     let onInsertSkill: (AgentSkill) -> Void
+    let onInsertSnippet: (Snippet) -> Void
     let onSwitchAgent: (ConsoleAgent.ID) -> Void
     let onDismissCloseFailure: () -> Void
 
@@ -63,6 +66,11 @@ struct AgentSurfaceSheetsModifier: ViewModifier {
                 guard !items.isEmpty else { return }
                 modals.selectedPhotos = []
                 session.enqueuePickedMedia(items.map(PickedMedia.from))
+            }
+            .fullScreenCover(isPresented: $modals.isTakingPhoto) {
+                ComposerCameraView { selections in
+                    session.enqueuePickedMedia(selections.map { .image($0) })
+                }
             }
             .fileImporter(
                 isPresented: $modals.isSelectingFile,
@@ -95,7 +103,7 @@ struct AgentSurfaceSheetsModifier: ViewModifier {
                     fitsContent: true))
             }
             .sheet(isPresented: $modals.isManagingSnippets) {
-                SnippetsManagementView(store: terminal.snippets)
+                SnippetsManagementView(store: terminal.snippets, onInsert: onInsertSnippet)
                     .modifier(ConsoleSheetPresentationModifier(
                         presentation: ConsoleSheetPresentation(horizontalSizeClass: horizontalSizeClass)))
             }

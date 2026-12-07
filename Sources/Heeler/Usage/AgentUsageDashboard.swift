@@ -1,47 +1,5 @@
 import SwiftUI
 
-/// One Host the Usage tab can read, with the store that reads it.
-@MainActor
-struct AgentUsageHostEntry: Identifiable {
-    /// One of the Host's Servers Usage can be read through, by its record.
-    struct Server: Identifiable {
-        let id: Host.ID
-        let store: AgentUsageStore
-    }
-
-    let id: Host.ID
-    let name: String
-    let store: AgentUsageStore
-    let isConnected: Bool
-    /// A herdr-core Host, whose Host Helper reads Usage in place of the plugin.
-    var readsOverHostHelper = false
-    /// The record of the Server `store` reads through, which the Host's
-    /// Accounts are reached over too. `id` stays the Host's whichever Server
-    /// that is (`AgentUsageHost`).
-    let recordID: Host.ID
-    /// Every Server the Host's Usage can be read through, `store`'s among
-    /// them. All are kept read while the page is on screen, so the Host's
-    /// reading moves to another Server when this one stops answering.
-    let servers: [Server]
-
-    init(
-        id: Host.ID, name: String, store: AgentUsageStore, isConnected: Bool, readsOverHostHelper: Bool = false,
-        recordID: Host.ID? = nil, servers: [Server]? = nil
-    ) {
-        self.id = id
-        self.name = name
-        self.store = store
-        self.isConnected = isConnected
-        self.readsOverHostHelper = readsOverHostHelper
-        self.recordID = recordID ?? id
-        self.servers = servers ?? [Server(id: recordID ?? id, store: store)]
-    }
-
-    var reading: AgentUsageScope.HostReading {
-        .init(id: id, name: name, state: store.state, refreshFailure: store.refreshFailure,
-            isRetryingRefresh: store.isRetryingRefresh, isConnected: isConnected)
-    }
-}
 
 /// The Usage tab's page: Token Usage added up across the scope's Hosts,
 /// read by day, with Usage Limits kept per Host.
@@ -59,11 +17,12 @@ struct AgentUsageDashboard: View {
     /// An iPad's detail column lays the page out in two columns when it
     /// has the width for them.
     var allowsColumns = false
+    var usesInlineHeader = false
 
     init(
         entries: [AgentUsageHostEntry], scopeHostID: Binding<Host.ID?>, metric: Binding<AgentUsageMetric>,
         showsLimits: Binding<Bool> = .constant(false), limitsRequested: Binding<Bool> = .constant(false),
-        allowsColumns: Bool = false
+        allowsColumns: Bool = false, usesInlineHeader: Bool = false
     ) {
         self.entries = entries
         _scopeHostID = scopeHostID
@@ -71,23 +30,30 @@ struct AgentUsageDashboard: View {
         _showsLimits = showsLimits
         _limitsRequested = limitsRequested
         self.allowsColumns = allowsColumns
+        self.usesInlineHeader = usesInlineHeader
+    }
+
+    private enum LayoutWidth: Equatable {
+        case unmeasured
+        case compact
+        case wide
     }
 
     @State private var range = AgentUsageRange.last30Days
-    /// The day the chart is held on, or, in the wide layout, the day the
-    /// chart and calendar share.
     @State private var selectedDay: String?
     @State private var daySheet: AgentUsageDaySelection?
     @State private var isShowingLimits = false
-    /// The Host whose Accounts sheet the suggestions notice opened.
     @State private var accountsHostID: Host.ID?
-    @State private var breakdown = AgentUsageBreakdown.Kind.models
-    @State private var width: CGFloat = 0
+    @State private var breakdownSelection = AgentUsageBreakdownSelection()
+    @State private var layoutWidth: LayoutWidth = .unmeasured
+    @State private var barBottom: CGFloat = 0
+    @State private var titleIsUnderBar = false
     @ScaledMetric(relativeTo: .largeTitle) private var heroFontSize: CGFloat = 40
     @ScaledMetric(relativeTo: .largeTitle) private var wideHeroFontSize: CGFloat = 56
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.usageConsole) private var usageConsole
 
     private var scopedEntries: [AgentUsageHostEntry] {
@@ -96,9 +62,28 @@ struct AgentUsageDashboard: View {
     }
 
     var body: some View {
-        let scope = AgentUsageScope(readings: scopedEntries.map(\.reading))
+        let scope = AgentUsageScope.cached(for: scopedEntries.map(\.reading))
+        let subtitle = subtitleText(for: scope)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                if usesInlineHeader {
+                    ScrollHeaderTitle(
+                        barBottom: barBottom,
+                        isUnderBar: $titleIsUnderBar,
+                        showsSubtitle: subtitle != nil
+                    ) {
+                        Text("Usage")
+                            .font(.largeTitle.bold())
+                            .accessibilityAddTraits(.isHeader)
+                    } subtitle: {
+                        if let subtitle {
+                            Text(subtitle)
+                                .monospacedDigit()
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
                 if isWide && showsLimits && !entries.isEmpty {
                     AgentUsageLimitsPage(entries: scopedEntries) {
                         showsLimits = false
@@ -114,6 +99,9 @@ struct AgentUsageDashboard: View {
             .frame(maxWidth: .infinity)
         }
         .background(Color(uiColor: .systemGroupedBackground))
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .global).minY
+        } action: { barBottom = $0 }
         .toolbar {
             if isWide {
                 ToolbarItem(placement: .topBarTrailing) { widePicker }
@@ -126,7 +114,7 @@ struct AgentUsageDashboard: View {
                     Button("Refresh", systemImage: "arrow.clockwise") {
                         Task { await refresh() }
                     }
-                    .disabled(scope.refreshing)
+                    .disabled(scope.isInitialLoading || scope.isRefreshing)
                 }
                 if showsLimits && usageConsole != nil {
                     ToolbarItem(placement: .topBarTrailing) { AgentUsageSettingsButton() }
@@ -134,13 +122,28 @@ struct AgentUsageDashboard: View {
             }
         }
         .modifier(AgentUsageSettingsDestinations())
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .modifier(AgentUsageSubtitle(scope: scope))
+        .onGeometryChange(for: LayoutWidth.self) { proxy in
+            guard proxy.size.width > 0 else { return .unmeasured }
+            return allowsColumns && proxy.size.width >= 860 ? .wide : .compact
+        } action: {
+            layoutWidth = $0
+        }
+        .modifier(AgentUsageTitleBar(
+            usesInlineHeader: usesInlineHeader,
+            subtitle: subtitle,
+            isUnderBar: titleIsUnderBar))
         .background {
             ForEach(entries) { entry in
+                let isScoped = scopeHostID == nil || scopeHostID == entry.id
                 ForEach(entry.servers) { server in
                     if server.id == entry.recordID || !entry.isConnected || entry.store.refreshFailure != nil {
-                        Color.clear.task(id: server.store.refreshKey) { await server.store.refresh() }
+                        Color.clear.task(id: server.store.refreshKey) {
+                            if !isScoped {
+                                try? await Task.sleep(for: .milliseconds(250))
+                                guard !Task.isCancelled else { return }
+                            }
+                            await server.store.refresh(userInitiated: isScoped)
+                        }
                     }
                 }
             }
@@ -155,16 +158,14 @@ struct AgentUsageDashboard: View {
         }
         .modifier(HostAccountsSheetPresenter(hostID: $accountsHostID, entries: entries))
         .onChange(of: scopeHostID) { selectedDay = nil }
-        // Waits for the first layout: until then the page cannot tell wide
-        // from compact.
-        .onChange(of: limitsRequested && width > 0, initial: true) { _, ready in
+        .onChange(of: limitsRequested && layoutWidth != .unmeasured, initial: true) { _, ready in
             guard ready else { return }
             limitsRequested = false
             if isWide { showsLimits = true } else { isShowingLimits = true }
         }
     }
 
-    private var isWide: Bool { allowsColumns && width >= 860 }
+    private var isWide: Bool { layoutWidth == .wide }
 
     private func refresh() async {
         await withDiscardingTaskGroup { group in
@@ -219,7 +220,14 @@ struct AgentUsageDashboard: View {
             }
         }
         .pickerStyle(.segmented)
-        .padding(.top, 8)
+        .padding(.top, usesInlineHeader ? 12 : 8)
+    }
+
+    private func subtitleText(for scope: AgentUsageScope) -> String? {
+        if scope.isInitialLoading { return String(localized: "Loading Usage…") }
+        if scope.isRefreshing { return String(localized: "Refreshing") }
+        let oldest = scope.included.compactMap { AgentUsageLimitsView.date($0.report.generatedAt) }.min()
+        return oldest.map { String(localized: "Updated \($0.formatted(date: .omitted, time: .shortened))") }
     }
 
     private var metricPicker: some View {
@@ -252,8 +260,12 @@ struct AgentUsageDashboard: View {
 
     @ViewBuilder
     private func content(_ scope: AgentUsageScope) -> some View {
-        if scope.isEmpty {
-            emptyState(scope)
+        if entries.isEmpty {
+            message(scope)
+        } else if scope.isInitialLoading {
+            loadingContent(scope)
+        } else if scope.isEmpty {
+            message(scope)
         } else {
             ForEach(scope.included.filter { $0.refreshFailure != nil }) { host in
                 failureBanner(host, isOnlyHost: scope.included.count == 1)
@@ -291,7 +303,72 @@ struct AgentUsageDashboard: View {
         }
     }
 
-    // MARK: Hero
+    @ViewBuilder
+    private func loadingContent(_ scope: AgentUsageScope) -> some View {
+        if isWide {
+            AgentUsageWideColumns {
+                VStack(alignment: .leading, spacing: 0) {
+                    loadingWideHero(scope)
+                    loadingProgramRows
+                }
+            } trailing: {
+                loadingWideChart
+            }
+            AgentUsageWideColumns {
+                loadingWideCalendar
+            } trailing: {
+                loadingWideBreakdown(scope)
+            }
+            .padding(.top, 30)
+            if scope.hasReadyLimits {
+                AgentUsageLimitsStrip(entries: scopedEntries.filter { entry in
+                    scope.included.contains { $0.id == entry.id }
+                }) { showsLimits = true }
+                .padding(.top, 30)
+            } else {
+                AgentUsageLimitsStrip(
+                    entries: scopedEntries.filter(\.isConnected),
+                    isLoading: true
+                ) { showsLimits = true }
+                .padding(.top, 30)
+            }
+        } else {
+            loadingHero(scope)
+            if scope.hasReadyLimits {
+                limitsSection(scope)
+            } else {
+                loadingLimitsSection(scope)
+            }
+            loadingChartCard
+            loadingCalendarCard
+            if showsHosts(scope) { loadingHostsSection(scope) }
+            loadingProgramsSection
+            loadingBreakdownSection
+        }
+        loadingFooter
+    }
+
+    private var anyLimitsEnabled: Bool {
+        scopedEntries.contains { $0.store.limits.claude || $0.store.limits.codex || $0.store.limits.agy }
+    }
+
+    private func heroSublinesAnchor(_ scope: AgentUsageScope) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: "000M tokens on this Host")
+                .font(.subheadline)
+                .lineLimit(1)
+            Text(verbatim: "Includes unpriced tokens (000M)")
+                .font(.footnote)
+                .lineLimit(1)
+            if !scope.excluded.isEmpty {
+                Text(notIncluded(scope))
+                    .font(.footnote)
+                    .padding(.top, 3)
+            }
+        }
+        .hidden()
+        .accessibilityHidden(true)
+    }
 
     private func hero(_ scope: AgentUsageScope) -> some View {
         let summary = selectedDay.map(scope.day) ?? scope.total(range)
@@ -306,60 +383,78 @@ struct AgentUsageDashboard: View {
             label = Text("\(metricName) · \(rangeName)")
         }
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                label
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if selectedDay != nil {
-                    Button {
-                        selectedDay = nil
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "xmark.circle.fill")
-                            Text("Reset")
+            label
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, selectedDay != nil ? 76 : 0)
+                .overlay(alignment: .trailing) {
+                    if selectedDay != nil {
+                        Button {
+                            selectedDay = nil
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "xmark.circle.fill")
+                                Text("Reset")
+                            }
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear selected day")
+                        .accessibilityHint("Shows \(rangeName) totals")
+                        .accessibilityIdentifier("usage.hero.resetDay")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear selected day")
-                    .accessibilityHint("Shows \(rangeName) totals")
-                    .accessibilityIdentifier("usage.hero.resetDay")
                 }
-            }
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(metric == .cost
-                        ? AgentUsageStyle.cost(summary.estimatedCostUSD, locale: locale)
-                        : AgentUsageStyle.tokens(summary.tokens.total, locale: locale))
+                ZStack(alignment: .leading) {
+                    Text(verbatim: "0")
                         .font(.system(size: heroFontSize, weight: .semibold))
-                        .monospacedDigit()
                         .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                    if metric == .tokens {
-                        Text("tokens").font(.title3)
+                        .hidden()
+                        .accessibilityHidden(true)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(metric == .cost
+                            ? AgentUsageStyle.cost(summary.estimatedCostUSD, locale: locale)
+                            : AgentUsageStyle.tokens(summary.tokens.total, locale: locale))
+                            .font(.system(size: heroFontSize, weight: .semibold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                        if metric == .tokens {
+                            Text("tokens").font(.title3)
+                        }
                     }
                 }
-                Text(otherFigure(summary, hostCount: scope.included.count))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                if let unpriced = summary.unpricedTokens, unpriced > 0, metric == .cost {
-                    Text("Includes unpriced tokens (\(AgentUsageStyle.tokens(unpriced, locale: locale)))")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                if !scope.excluded.isEmpty {
-                    Text(notIncluded(scope))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 3)
+                ZStack(alignment: .topLeading) {
+                    heroSublinesAnchor(scope)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(otherFigure(summary, hostCount: scope.included.count))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        if let unpriced = summary.unpricedTokens, unpriced > 0, metric == .cost {
+                            Text("Includes unpriced tokens (\(AgentUsageStyle.tokens(unpriced, locale: locale)))")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        if !scope.excluded.isEmpty {
+                            Text(notIncluded(scope))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 3)
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -378,6 +473,63 @@ struct AgentUsageDashboard: View {
         .padding(.horizontal, 4)
     }
 
+    private func loadingHero(_ scope: AgentUsageScope) -> some View {
+        let metricName = metric == .cost ? String(localized: "Estimated API cost") : String(localized: "Token Usage")
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("\(metricName) · \(rangeName)")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack(alignment: .leading) {
+                    Text(verbatim: "0")
+                        .font(.system(size: heroFontSize, weight: .semibold))
+                        .lineLimit(1)
+                        .hidden()
+                        .accessibilityHidden(true)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(verbatim: metric == .cost ? "US$0,000.00" : "00.0B")
+                            .font(.system(size: heroFontSize, weight: .semibold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .redacted(reason: .placeholder)
+                            .agentUsageShimmer()
+                        if metric == .tokens {
+                            Text("tokens")
+                                .font(.title3)
+                                .redacted(reason: .placeholder)
+                                .agentUsageShimmer()
+                        }
+                    }
+                }
+                ZStack(alignment: .topLeading) {
+                    heroSublinesAnchor(scope)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(verbatim: metric == .cost ? "00.0B tokens on this Host" : "Estimated API cost US$0,000.00")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .redacted(reason: .placeholder)
+                            .agentUsageShimmer()
+                        if !scope.excluded.isEmpty {
+                            Text(notIncluded(scope))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 3)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.top, 18)
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading Usage…")
+    }
+
     /// "211M tokens on these 2 Hosts": the figure the hero does not lead with.
     private func otherFigure(_ summary: AgentUsageReport.Summary, hostCount: Int) -> String {
         switch metric {
@@ -394,13 +546,7 @@ struct AgentUsageDashboard: View {
         }
     }
 
-    private var rangeName: String {
-        switch range {
-        case .today: String(localized: "Today")
-        case .last7Days: String(localized: "Last 7 days")
-        case .last30Days: String(localized: "Last 30 days")
-        }
-    }
+    private var rangeName: String { range.name }
 
     // MARK: Usage Limits
 
@@ -424,7 +570,7 @@ struct AgentUsageDashboard: View {
                     Text("Usage Limits are off.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: anyLimitsEnabled ? 56 : nil, alignment: .leading)
                         .padding(.horizontal, 4)
                 }
                 .buttonStyle(.plain)
@@ -446,7 +592,44 @@ struct AgentUsageDashboard: View {
         .padding(.top, 22)
     }
 
-    // MARK: Chart and calendar
+    private func loadingLimitsSection(_ scope: AgentUsageScope) -> some View {
+        let activeCount = max(scopedEntries.count - scope.excluded.count, 0)
+        return VStack(alignment: .leading, spacing: 0) {
+            sectionHeader(
+                String(localized: "Usage Limits"),
+                detail: activeCount > 1 && anyLimitsEnabled ? String(localized: "per Host") : nil
+            ) {
+                Button {
+                    isShowingLimits = true
+                } label: {
+                    Text("Details")
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+            }
+            if !anyLimitsEnabled {
+                Button { isShowingLimits = true } label: {
+                    Text("Usage Limits are off.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4)
+                }
+                .buttonStyle(.plain)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        AgentUsageLimitChipPlaceholder(title: "Claude Code", window: "Weekly")
+                        AgentUsageLimitChipPlaceholder(title: "Antigravity", window: "Gemini · Weekly")
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .padding(.horizontal, -16)
+                .disabled(true)
+            }
+        }
+        .padding(.top, 22)
+    }
 
     private func chartDates(_ scope: AgentUsageScope) -> [String] {
         Array(scope.dates.suffix(max(range.dayCount, 7)))
@@ -460,10 +643,17 @@ struct AgentUsageDashboard: View {
             .padding(.top, 12)
     }
 
+    private var loadingChartCard: some View {
+        AgentUsageDailyChartPlaceholder(pinsSelection: false)
+            .padding(16)
+            .background(cardBackground)
+            .padding(.top, 12)
+    }
+
     private func calendarCard(_ scope: AgentUsageScope) -> some View {
         let dates = scope.dates
-        let today = dates.last ?? ""
-        let first = dates.suffix(30).first ?? today
+        let today = dates.last ?? AgentUsageLocalCalendar.todayString(calendar: calendar)
+        let first = dates.suffix(30).first ?? AgentUsageLocalCalendar.firstDayString(endingOn: today)
         let values = Dictionary(uniqueKeysWithValues: dates.map { ($0, metric.value(of: scope.day($0))) })
         let coveredFrom = scope.included.compactMap { $0.report.scan?.coveredFrom }.min()
         return VStack(alignment: .leading, spacing: 0) {
@@ -494,6 +684,41 @@ struct AgentUsageDashboard: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 7)
             }
+        }
+        .padding(.top, 16)
+    }
+
+    private var loadingCalendarCard: some View {
+        let today = AgentUsageLocalCalendar.todayString(calendar: calendar)
+        let first = AgentUsageLocalCalendar.firstDayString(endingOn: today)
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(dayText(first)) – \(dayText(today))")
+                        .font(.headline)
+                    Spacer(minLength: 8)
+                    ViewThatFits(in: .horizontal) {
+                        Text(metric == .cost ? String(localized: "Estimated API cost per day") : String(localized: "Tokens per day"))
+                        Text("Per day")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+                AgentUsageCalendar(
+                    values: [:], today: today, coveredFrom: nil, isLoading: true
+                ) { _ in }
+            }
+            .padding(16)
+            .background(cardBackground)
+            Text(verbatim: "Days shown in \(TimeZone.current.identifier).")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .redacted(reason: .placeholder)
+                .agentUsageShimmer()
+                .padding(.horizontal, 16)
+                .padding(.top, 7)
+                .accessibilityHidden(true)
         }
         .padding(.top, 16)
     }
@@ -555,6 +780,55 @@ struct AgentUsageDashboard: View {
         .accessibilityElement(children: .combine)
     }
 
+    private func loadingHostsSection(_ scope: AgentUsageScope) -> some View {
+        let excludedByID = Dictionary(uniqueKeysWithValues: scope.excluded.map { ($0.id, $0) })
+        return VStack(alignment: .leading, spacing: 0) {
+            sectionHeader(String(localized: "Hosts"), detail: String(localized: "Last 30 days"))
+            VStack(spacing: 0) {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    if index > 0 { Divider().padding(.leading, 42) }
+                    if let excluded = excludedByID[entry.id] {
+                        hostRow(name: excluded.name,
+                            symbol: excluded.exclusion == .notConnected ? "wifi.slash" : "desktopcomputer",
+                            tint: Color(uiColor: .systemGray3), subtitle: excluded.reason, value: nil)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        HStack(spacing: 12) {
+                            Image(systemName: "desktopcomputer")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(Color.accentColor.opacity(0.4), in: .rect(cornerRadius: 8, style: .continuous))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(entry.name).font(.body)
+                                Text(verbatim: "00% · 000M tokens")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                    .redacted(reason: .placeholder)
+                                    .agentUsageShimmer()
+                            }
+                            Spacer(minLength: 8)
+                            Text(verbatim: "US$0,000.00")
+                                .font(.body.weight(.semibold))
+                                .monospacedDigit()
+                                .redacted(reason: .placeholder)
+                                .agentUsageShimmer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .frame(minHeight: 62)
+                        .accessibilityHidden(true)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .background(cardBackground)
+        }
+        .padding(.top, 26)
+    }
+
     // MARK: Programs
 
     private func programsSection(_ scope: AgentUsageScope) -> some View {
@@ -588,6 +862,52 @@ struct AgentUsageDashboard: View {
             .background(cardBackground)
         }
         .padding(.top, 26)
+    }
+
+    private var loadingProgramsSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionHeader(String(localized: "Programs"), detail: rangeName)
+            VStack(alignment: .leading, spacing: 0) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.1))
+                    .frame(height: 6)
+                    .overlay { AgentUsageShimmerSweep() }
+                    .clipShape(.capsule)
+                ForEach(0..<3, id: \.self) { index in
+                    if index > 0 { Divider().padding(.leading, 16) }
+                    loadingProgramRow
+                }
+            }
+            .padding(.top, 16)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 4)
+            .background(cardBackground)
+        }
+        .padding(.top, 26)
+        .accessibilityHidden(true)
+    }
+
+    private var loadingProgramRow: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Circle().fill(Color.primary.opacity(0.18))
+                    .frame(width: 8, height: 8)
+                Text(verbatim: "Claude Code")
+                Spacer(minLength: 8)
+                Text(verbatim: "US$0,000.00")
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+            }
+            .font(isWide ? .title3 : .body)
+            Text(verbatim: "00% of est. cost · 000M tokens")
+                .font(isWide ? .subheadline : .footnote)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .padding(.leading, 16)
+        }
+        .padding(.vertical, isWide ? 8 : 12)
+        .redacted(reason: .placeholder)
+        .agentUsageShimmer()
     }
 
     private func programRow(
@@ -647,22 +967,119 @@ struct AgentUsageDashboard: View {
     private func wideHero(_ scope: AgentUsageScope) -> some View {
         let summary = scope.total(range)
         return VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(metric == .cost
-                    ? AgentUsageStyle.cost(summary.estimatedCostUSD, locale: locale)
-                    : AgentUsageStyle.tokens(summary.tokens.total, locale: locale))
+            ZStack(alignment: .leading) {
+                Text(verbatim: "0")
                     .font(.system(size: wideHeroFontSize, weight: .semibold))
-                    .monospacedDigit()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                if metric == .tokens { Text("tokens").font(.title2) }
+                    .hidden()
+                    .accessibilityHidden(true)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(metric == .cost
+                        ? AgentUsageStyle.cost(summary.estimatedCostUSD, locale: locale)
+                        : AgentUsageStyle.tokens(summary.tokens.total, locale: locale))
+                        .font(.system(size: wideHeroFontSize, weight: .semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                    if metric == .tokens { Text("tokens").font(.title2) }
+                }
             }
             Text("\(Self.metricPlace(metric, hostCount: scope.included.count)) · \(rangeName)")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
         .padding(.top, 20)
         .accessibilityElement(children: .combine)
+    }
+
+    private func loadingWideHero(_ scope: AgentUsageScope) -> some View {
+        let hostCount = max(scopedEntries.count - scope.excluded.count, 1)
+        return VStack(alignment: .leading, spacing: 2) {
+            ZStack(alignment: .leading) {
+                Text(verbatim: "0")
+                    .font(.system(size: wideHeroFontSize, weight: .semibold))
+                    .lineLimit(1)
+                    .hidden()
+                    .accessibilityHidden(true)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: metric == .cost ? "US$0,000.00" : "00.0B")
+                        .font(.system(size: wideHeroFontSize, weight: .semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .redacted(reason: .placeholder)
+                        .agentUsageShimmer()
+                    if metric == .tokens {
+                        Text("tokens")
+                            .font(.title2)
+                            .redacted(reason: .placeholder)
+                            .agentUsageShimmer()
+                    }
+                }
+            }
+            Text("\(Self.metricPlace(metric, hostCount: hostCount)) · \(rangeName)")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.top, 20)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading Usage…")
+    }
+
+    private var loadingProgramRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(0..<3, id: \.self) { _ in
+                loadingProgramRow
+            }
+        }
+        .padding(.top, 14)
+        .accessibilityHidden(true)
+    }
+
+    private var loadingWideChart: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(metric == .cost ? String(localized: "Daily estimated API cost") : String(localized: "Daily tokens"))
+                    .font(.title3.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Text(range == .today ? String(localized: "Last 7 days") : rangeName)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            AgentUsageDailyChartPlaceholder(pinsSelection: true)
+        }
+        .padding(.top, 24)
+    }
+
+    private var loadingWideCalendar: some View {
+        let today = AgentUsageLocalCalendar.todayString(calendar: calendar)
+        let first = AgentUsageLocalCalendar.firstDayString(endingOn: today)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("\(dayText(first)) – \(dayText(today))")
+                    .font(.title3.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Text(metric == .cost ? String(localized: "Estimated API cost per day") : String(localized: "Tokens per day"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            AgentUsageCalendar(
+                values: [:], today: today, coveredFrom: nil, showsSelection: true,
+                rangeStart: AgentUsageLocalCalendar.rangeStartString(endingOn: today, range: range),
+                isLoading: true
+            ) { _ in }
+            .padding(16)
+            .background(cardBackground)
+        }
+    }
+
+    private func loadingWideBreakdown(_ scope: AgentUsageScope) -> some View {
+        AgentUsageLoadingWideBreakdownSection(
+            selection: breakdownSelection,
+            activeCount: max(scopedEntries.count - scope.excluded.count, 0),
+            rangeName: rangeName)
     }
 
     private func programRows(_ scope: AgentUsageScope) -> some View {
@@ -697,8 +1114,8 @@ struct AgentUsageDashboard: View {
 
     private func wideCalendar(_ scope: AgentUsageScope) -> some View {
         let dates = scope.dates
-        let today = dates.last ?? ""
-        let first = dates.suffix(30).first ?? today
+        let today = dates.last ?? AgentUsageLocalCalendar.todayString(calendar: calendar)
+        let first = dates.suffix(30).first ?? AgentUsageLocalCalendar.firstDayString(endingOn: today)
         let values = Dictionary(uniqueKeysWithValues: dates.map { ($0, metric.value(of: scope.day($0))) })
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -723,45 +1140,27 @@ struct AgentUsageDashboard: View {
     }
 
     private func wideBreakdown(_ scope: AgentUsageScope) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    Text("Breakdown")
-                        .font(.title3.bold())
-                        .fixedSize()
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 8)
-                    breakdownPicker
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Breakdown")
-                        .font(.title3.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    breakdownPicker
-                }
-            }
-            AgentUsageBreakdownTable(scope: scope, kind: breakdown, metric: metric)
-                .padding(.horizontal, 16)
-                .background(cardBackground)
-        }
+        AgentUsageWideBreakdownSection(
+            scope: scope, metric: metric, range: range, selectedDay: selectedDay,
+            selection: breakdownSelection
+        )
+        .equatable()
     }
-
-    private var breakdownPicker: some View {
-        Picker("Breakdown", selection: $breakdown) {
-            ForEach(AgentUsageBreakdown.Kind.allCases) { Text($0.title).tag($0) }
-        }
-        .pickerStyle(.segmented)
-    }
-
-    // MARK: Breakdown
 
     private func breakdownSection(_ scope: AgentUsageScope) -> some View {
+        AgentUsageCompactBreakdownSection(
+            scope: scope, metric: metric, range: range, selection: breakdownSelection
+        )
+        .equatable()
+        .padding(.top, 26)
+    }
+
+    private var loadingBreakdownSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionHeader(String(localized: "Breakdown"), detail: String(localized: "Last 30 days"))
-            breakdownPicker
+            sectionHeader(String(localized: "Breakdown"), detail: rangeName)
+            AgentUsageBreakdownPicker(selection: breakdownSelection)
                 .padding(.bottom, 10)
-            AgentUsageBreakdown(scope: scope, kind: breakdown, metric: metric, limit: 4)
+            AgentUsageBreakdownPlaceholder(rowCount: 4)
                 .padding(.horizontal, 16)
                 .background(cardBackground)
         }
@@ -788,6 +1187,20 @@ struct AgentUsageDashboard: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 4)
         .padding(.top, 14)
+    }
+
+    private var loadingFooter: some View {
+        VStack(alignment: .leading, spacing: isWide ? 2 : 6) {
+            Text("Estimated API cost is based on recorded Token Usage, not your subscription bill.")
+            Text(verbatim: "Recorded on this Host since 1 Jan 2026.")
+                .redacted(reason: .placeholder)
+                .agentUsageShimmer()
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
+        .padding(.top, 14)
+        .accessibilityHidden(true)
     }
 
     private func notIncluded(_ scope: AgentUsageScope) -> String {
@@ -852,26 +1265,6 @@ struct AgentUsageDashboard: View {
             parts.append(String(localized: "Price table: \(versions.sorted().joined(separator: ", "))."))
         }
         return parts.joinedAsSentences()
-    }
-
-    // MARK: States
-
-    @ViewBuilder
-    private func emptyState(_ scope: AgentUsageScope) -> some View {
-        if !entries.isEmpty && !scope.loading.isEmpty {
-            VStack(spacing: 10) {
-                ProgressView()
-                Text("Loading Usage…")
-            }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: 160)
-            .accessibilityElement(children: .combine)
-            .background(cardBackground)
-            .padding(.top, 18)
-        } else {
-            message(scope)
-        }
     }
 
     private func message(_ scope: AgentUsageScope) -> some View {
@@ -949,6 +1342,7 @@ struct AgentUsageDashboard: View {
             trailing()
         }
         .font(.subheadline)
+        .lineLimit(1)
         .padding(.horizontal, 4)
         .padding(.bottom, 8)
         .accessibilityAddTraits(.isHeader)
@@ -966,21 +1360,32 @@ struct AgentUsageDaySelection: Identifiable, Equatable {
     var id: String { "day" }
 }
 
-/// Refreshing, or when the oldest report was made, under the title.
-private struct AgentUsageSubtitle: ViewModifier {
-    let scope: AgentUsageScope
-    @Environment(\.locale) private var locale
-
-    private var text: String? {
-        if scope.refreshing { return String(localized: "Refreshing") }
-        let formatter = ISO8601DateFormatter()
-        let oldest = scope.included.compactMap { $0.report.generatedAt.flatMap(formatter.date(from:)) }.min()
-        return oldest.map { String(localized: "Updated \($0.formatted(date: .omitted, time: .shortened))") }
-    }
+private struct AgentUsageTitleBar: ViewModifier {
+    let usesInlineHeader: Bool
+    let subtitle: String?
+    let isUnderBar: Bool
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), let text {
-            content.navigationSubtitle(text)
+        if usesInlineHeader {
+            content
+                .navigationTitle("Usage")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(removing: isUnderBar ? nil : .title)
+                .modifier(AgentUsageNavigationSubtitle(text: isUnderBar ? subtitle : nil))
+                .background(BarTitleFade(isShown: isUnderBar))
+        } else {
+            content
+                .modifier(AgentUsageNavigationSubtitle(text: subtitle))
+        }
+    }
+}
+
+private struct AgentUsageNavigationSubtitle: ViewModifier {
+    let text: String?
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.navigationSubtitle(text ?? "")
         } else {
             content
         }
@@ -1065,6 +1470,167 @@ private struct AgentUsageWideColumns<Leading: View, Trailing: View>: View {
         HStack(alignment: .top, spacing: 30) {
             leading.frame(maxWidth: .infinity, alignment: .topLeading)
             trailing.frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+    }
+}
+
+@MainActor
+@Observable
+private final class AgentUsageBreakdownSelection {
+    var kind = AgentUsageBreakdown.Kind.models
+}
+
+private struct AgentUsageBreakdownPicker: View {
+    @Bindable var selection: AgentUsageBreakdownSelection
+
+    var body: some View {
+        Picker("Breakdown", selection: $selection.kind) {
+            ForEach(AgentUsageBreakdown.Kind.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
+}
+
+private struct AgentUsageCompactBreakdownSection: View, Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.scope == rhs.scope
+            && lhs.metric == rhs.metric
+            && lhs.range == rhs.range
+            && lhs.selection === rhs.selection
+    }
+
+    let scope: AgentUsageScope
+    let metric: AgentUsageMetric
+    let range: AgentUsageRange
+    let selection: AgentUsageBreakdownSelection
+    @Environment(\.locale) private var locale
+    @Environment(\.calendar) private var calendar
+
+    var body: some View {
+        let kind = selection.kind
+        let basePeriod = AgentUsagePeriod.range(range)
+        let period = kind == .days ? basePeriod : scope.breakdownPeriod(for: basePeriod)
+        let notes = kind == .days ? [] : scope.breakdownNotes(for: basePeriod)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Breakdown").fontWeight(.semibold)
+                    + Text(verbatim: " · \(period.name(locale: locale, calendar: calendar))").foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+            }
+            .font(.subheadline)
+            .lineLimit(1)
+            .padding(.horizontal, 4)
+            .padding(.bottom, 8)
+            .accessibilityAddTraits(.isHeader)
+            AgentUsageBreakdownPicker(selection: selection)
+                .padding(.bottom, 10)
+            AgentUsageBreakdown(scope: scope, kind: kind, metric: metric, period: period, limit: 4)
+                .equatable()
+                .padding(.horizontal, 16)
+                .background(
+                    Color(uiColor: .secondarySystemGroupedBackground)
+                        .clipShape(.rect(cornerRadius: 24, style: .continuous)))
+            ForEach(notes, id: \.self) { note in
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 7)
+            }
+        }
+    }
+}
+
+private struct AgentUsageWideBreakdownSection: View, Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.scope == rhs.scope
+            && lhs.metric == rhs.metric
+            && lhs.range == rhs.range
+            && lhs.selectedDay == rhs.selectedDay
+            && lhs.selection === rhs.selection
+    }
+
+    let scope: AgentUsageScope
+    let metric: AgentUsageMetric
+    let range: AgentUsageRange
+    let selectedDay: String?
+    let selection: AgentUsageBreakdownSelection
+
+    var body: some View {
+        let kind = selection.kind
+        let basePeriod = selectedDay.map(AgentUsagePeriod.day) ?? .range(range)
+        let period = kind == .days ? .range(range) : scope.breakdownPeriod(for: basePeriod)
+        let notes = kind == .days ? [] : scope.breakdownNotes(for: basePeriod)
+        VStack(alignment: .leading, spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text("Breakdown")
+                        .font(.title3.bold())
+                        .fixedSize()
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                    AgentUsageBreakdownPicker(selection: selection)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Breakdown")
+                        .font(.title3.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    AgentUsageBreakdownPicker(selection: selection)
+                }
+            }
+            AgentUsageBreakdownTable(scope: scope, kind: kind, metric: metric, period: period)
+                .equatable()
+                .padding(.horizontal, 16)
+                .background(
+                    Color(uiColor: .secondarySystemGroupedBackground)
+                        .clipShape(.rect(cornerRadius: 24, style: .continuous)))
+            ForEach(notes, id: \.self) { note in
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 7)
+            }
+        }
+    }
+}
+
+private struct AgentUsageLoadingWideBreakdownSection: View {
+    let selection: AgentUsageBreakdownSelection
+    let activeCount: Int
+    let rangeName: String
+
+    var body: some View {
+        let kind = selection.kind
+        VStack(alignment: .leading, spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text("Breakdown")
+                        .font(.title3.bold())
+                        .fixedSize()
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                    AgentUsageBreakdownPicker(selection: selection)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Breakdown")
+                        .font(.title3.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    AgentUsageBreakdownPicker(selection: selection)
+                }
+            }
+            AgentUsageBreakdownTablePlaceholder(
+                kind: kind,
+                showsHost: kind == .directories && activeCount > 1,
+                periodName: rangeName)
+                .padding(.horizontal, 16)
+                .background(
+                    Color(uiColor: .secondarySystemGroupedBackground)
+                        .clipShape(.rect(cornerRadius: 24, style: .continuous)))
         }
     }
 }

@@ -20,21 +20,53 @@ struct ConsoleListSearch: ViewModifier {
     let prompt: LocalizedStringKey
     let showsField: Bool
 
+    @Environment(\.isSidebarColumn) private var isSidebarColumn
     @State private var listHidesField = false
+    @State private var isSearchReady = false
+
+    private var defersUntilAppeared: Bool {
+        !isSidebarColumn && UIDevice.current.userInterfaceIdiom == .phone
+    }
+
+    private var allowsSearch: Bool {
+        showsField && !(listHidesField && text.isEmpty && !isPresented)
+    }
+
+    private var attachesSearch: Bool {
+        allowsSearch && (!defersUntilAppeared || isSearchReady || isPresented || !text.isEmpty)
+    }
+
+    private var markReady: (@MainActor @Sendable () -> Void)? {
+        guard defersUntilAppeared, allowsSearch, !attachesSearch else { return nil }
+        let ready = $isSearchReady
+        return { ready.wrappedValue = true }
+    }
 
     func body(content: Content) -> some View {
-        Group {
-            if showsField && !(listHidesField && text.isEmpty && !isPresented) {
-                content
-                    .searchable(
-                        text: $text, isPresented: $isPresented,
-                        placement: .navigationBarDrawer(displayMode: .automatic), prompt: prompt)
-                    .searchFocused(focus, equals: tab)
-            } else {
-                content
+        content
+            .environment(\.markListSearchReady, markReady)
+            .background {
+                if attachesSearch {
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .searchable(
+                            text: $text, isPresented: $isPresented,
+                            placement: .navigationBarDrawer(displayMode: .automatic), prompt: prompt)
+                        .searchFocused(focus, equals: tab)
+                }
             }
-        }
-        .onPreferenceChange(ConsoleListHidesSearch.self) { listHidesField = $0 }
+            .onChange(of: isPresented) { _, presented in
+                if presented { isSearchReady = true }
+            }
+            .onChange(of: text.isEmpty) { _, isEmpty in
+                if !isEmpty { isSearchReady = true }
+            }
+            .onPreferenceChange(ConsoleListHidesSearch.self) { hides in
+                listHidesField = hides
+                if hides, text.isEmpty, !isPresented {
+                    isSearchReady = false
+                }
+            }
     }
 }
 
@@ -552,6 +584,7 @@ extension EnvironmentValues {
     @Entry var detailSurfaceEdges: Edge.Set = .all
     @Entry var isSidebarColumn = false
     @Entry var revealDetailSidebar: (@MainActor @Sendable () -> Void)? = nil
+    @Entry var markListSearchReady: (@MainActor @Sendable () -> Void)? = nil
     @Entry var showsDetailBackButton = false
     @Entry var consoleHostFilter: Set<Host.ID> = []
 }

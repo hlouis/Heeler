@@ -36,15 +36,19 @@ struct AgentDetailView: View {
     @State private var mount = AgentDetailMount()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.themeColors) private var themeColors
+    @Environment(\.themeAppearance) private var themeAppearance
+    @Environment(\.detailSurfaceEdges) private var surfaceEdges
     @State private var session: AgentComposerSession
-    /// This detail's presence in `session`, outside a scene root.
     @State private var presenceToken = UUID()
-    @State private var attach: AgentAttachStore
+    @State private var attach: AgentAttachStore?
     @State private var openTerminal: AgentOpenTerminalStore
     @State private var changes: AgentChangesPresentation
     /// Files, open in a sheet over this detail; nil while none is. It holds
     /// what the sheet has read, so closing the sheet discards it.
     @State private var files: HostFilesBrowser?
+    @State private var isShowingTerminalArtifacts = false
+    @Environment(\.openURL) private var openURL
+    @Environment(\.portPreviewOpener) private var portPreview
     @State private var retainedAgent: AgentTerminalCache.Entry?
     @State private var retentionOwnerID: UUID
     /// Lives as long as this detail does, which tells the cache whether a
@@ -115,9 +119,9 @@ struct AgentDetailView: View {
         self.terminal = terminal
         self.inputMode = inputMode
         self.detailSurface = detailSurface
-        _surface = State(
-            initialValue: Self.openingChoice(
-                for: agent.id, console: console, preferred: detailSurface.preferred))
+        let opening = Self.openingChoice(
+            for: agent.id, console: console, preferred: detailSurface.preferred)
+        _surface = State(initialValue: opening)
         self.hosts = hosts
         self.activity = activity
         self.keyboardHandoff = keyboardHandoff
@@ -137,22 +141,25 @@ struct AgentDetailView: View {
         let corePin = session.corePin
         let ownerID = UUID()
         _retentionOwnerID = State(initialValue: ownerID)
+        let holder = AgentDetailRetentionHolder()
+        _retentionHolder = State(initialValue: holder)
         permitsRetention = attachStore == nil && openTerminalStore == nil
         _retainedAgent = State(initialValue: nil)
-        let retainsSessions = permitsRetention
-        if retainsSessions {
-            PerfTrace.count("agent-detail.placeholder-attach")
+        let attach: AgentAttachStore?
+        if permitsRetention {
+            attach = nil
+        } else {
+            attach = attachStore
+                ?? AgentAttachStore(
+                    target: agent.agent.paneID,
+                    paneTitle: AgentTerminalView.displayTitle(for: agent),
+                    transportGeneration: console.hostConnectionGenerations[agent.hostID],
+                    isOnStage: { isOnStage() },
+                    runTerminal: console.terminalRunner(for: agent.hostID, keepingTo: corePin)
+                ) {
+                    try await console.closePane(agent.agent.paneID, on: agent.hostID, keepingTo: corePin)
+                }
         }
-        let attach = attachStore
-            ?? AgentAttachStore(
-                target: agent.agent.paneID,
-                paneTitle: AgentTerminalView.displayTitle(for: agent),
-                transportGeneration: console.hostConnectionGenerations[agent.hostID],
-                isOnStage: { !retainsSessions && isOnStage() },
-                runTerminal: console.terminalRunner(for: agent.hostID, keepingTo: corePin)
-            ) {
-                try await console.closePane(agent.agent.paneID, on: agent.hostID, keepingTo: corePin)
-            }
         _attach = State(initialValue: attach)
         let reference = AgentDetailAttachReference(attach)
         _attachReference = State(initialValue: reference)
@@ -173,12 +180,10 @@ struct AgentDetailView: View {
                         try await console.createShellTerminal(request, on: hostID)
                     },
                     runTerminal: console.terminalRunner(for: agent.hostID, keepingTo: corePin),
-                    leaveAgent: { reference.store.leaveForTerminalHandoff() },
-                    // Back to Chat, nothing shows the Agent's terminal; it
-                    // rejoins when the terminal does.
+                    leaveAgent: { reference.store?.leaveForTerminalHandoff() ?? Task {} },
                     rejoinAgent: {
                         guard !reference.showsChat else { return }
-                        reference.store.rejoin()
+                        reference.store?.rejoin()
                     },
                     recallTerminal: { [console] in
                         console.recallShellTerminal(
@@ -252,7 +257,7 @@ struct AgentDetailView: View {
     /// otherwise, as Chat always writes.
     private func insertIntoMessage(_ text: String) {
         if inputMode.isDirect && effectiveSurface == .terminal {
-            attach.insertReference(text)
+            attach?.insertReference(text)
         } else {
             session.composer.insertIntoDraft(text)
         }
@@ -348,12 +353,6 @@ struct AgentDetailView: View {
         console.isSavedChat(id) ? .chat : preferred
     }
 
-    private var visibleAntigravityPane: ConsoleAgent.ID? {
-        guard agent.agent.kind == ChatProgram.agy.rawValue, console.capabilities(for: agent.hostID).checksAntigravityChat,
-              scenePhase == .active, showsAgentSurface, isOnStage() else { return nil }
-        return agent.id
-    }
-
     /// The terminal is on screen: no Shell Terminal, no Changes over it, and
     /// not Chat in its place.
     private var showsAgentTerminal: Bool {
@@ -389,15 +388,21 @@ struct AgentDetailView: View {
         switch terminalAccess {
         case .holds:
             prepareRetainedAgent()
-            attach.rejoin()
+            attach?.rejoin()
         case .liveInAnotherWindow:
             if let retainedAgent {
                 console.agentTerminals.release(retainedAgent, ownerID: retentionOwnerID)
                 self.retainedAgent = nil
-                attach = makePrivateAttach()
-                attachReference.store = attach
-            } else {
+                let replacement = makePrivateAttach()
+                attach = replacement
+                attachReference.store = replacement
+            } else if let attach {
                 attach.leaveForTerminalHandoff()
+            } else {
+                let replacement = makePrivateAttach()
+                replacement.leaveForTerminalHandoff()
+                attach = replacement
+                attachReference.store = replacement
             }
         }
     }
@@ -409,39 +414,36 @@ struct AgentDetailView: View {
 
     private func prepareRetainedAgent() {
         guard permitsRetention, isOnStage(), showsAgentTerminal, !windowHasEnded else { return }
+        let capabilities = console.capabilities(for: agent.hostID)
+        let sceneID = capabilities.takeOver ? nil : sceneRouting?.sceneID
         if let retainedAgent, retainedAgent.isRetained {
-            console.agentTerminals.activate(retainedAgent, ownerID: retentionOwnerID, isPresented: { isOnStage() })
+            console.agentTerminals.activate(
+                retainedAgent, ownerID: retentionOwnerID, sceneID: sceneID, isPresented: { isOnStage() })
             return
         }
-        // A core Terminal takes any number of viewers, so another window's
-        // detail keeps the one it retains, and this one is a viewer of its own.
-        // A Rex terminal shows in one window at a time, which the windows
-        // take turns with (ADR 0056); its replacement in the same window
-        // takes its entry over, as a core Terminal's does.
-        let capabilities = console.capabilities(for: agent.hostID)
         let takesViewers = !capabilities.takeOver && !capabilities.terminalsShowInOneWindow
-        let sceneID = capabilities.takeOver ? nil : sceneRouting?.sceneID
         if takesViewers,
             console.agentTerminals.isHeldByAnotherDetail(
                 agent, ownerID: retentionOwnerID, sceneID: sceneID)
         {
             guard !isOwnViewer else { return }
-            if retainedAgent == nil { attach.leaveForTerminalHandoff() }
+            if retainedAgent == nil { attach?.leaveForTerminalHandoff() }
             retainedAgent = nil
             isOwnViewer = true
-            attach = makePrivateAttach()
-            attachReference.store = attach
-            if let sceneID { console.agentTerminals.addViewer(attach, sceneID: sceneID) }
+            let viewer = makePrivateAttach()
+            attach = viewer
+            attachReference.store = viewer
+            if let sceneID { console.agentTerminals.addViewer(viewer, sceneID: sceneID) }
             return
         }
-        if retainedAgent == nil { attach.leaveForTerminalHandoff() }
+        if retainedAgent == nil { attach?.leaveForTerminalHandoff() }
         let entry = console.agentTerminals.acquire(
             agent: agent, console: console, ownerID: retentionOwnerID, sceneID: sceneID,
             holder: retentionHolder, corePin: session.corePin, isPresented: { isOnStage() })
         retainedAgent = entry
         isOwnViewer = false
         attach = entry.attach
-        attachReference.store = attach
+        attachReference.store = entry.attach
     }
 
     private func makePrivateAttach() -> AgentAttachStore {
@@ -506,7 +508,18 @@ struct AgentDetailView: View {
                     finishedMessage: console.terminalEndedMessage(keepingTo: session.corePin, on: agent.hostID),
                     hostName: hosts.first { $0.id == agent.hostID }?.displayName,
                     workspaceDrawer: workspaceDrawer,
-                    keyboardHandoff: keyboardHandoff
+                    keyboardHandoff: keyboardHandoff,
+                    localScreen: { [console, hostID = agent.hostID] paneID in
+                        console.localTerminalScreen(paneID, on: hostID)
+                    },
+                    readScreenBatch: { [console, hostID = agent.hostID] paneIDs in
+                        await console.readTerminalScreens(paneIDs, on: hostID)
+                    },
+                    hostLatency: { [console, hostID = agent.hostID] in
+                        console.hostLatencies[hostID]
+                    },
+                    certificateProfileID: console.certificateProfileID(for: agent.hostID),
+                    isHostConnected: console.hostStatuses[agent.hostID] == .connected
                 ) {
                     await openTerminal.returnToAgent()
                 }
@@ -531,7 +544,7 @@ struct AgentDetailView: View {
                             keyboardInset: keyboardInset,
                             // Chat holds no terminal channel, so a detail that lost
                             // it to another window still shows Chat.
-                            isOnStage: { isVisible() && showsChatSurface },
+                            isOnStage: { isVisible() && showsChatSurface && !windowHasEnded },
                             onSwitch: onSwitch,
                             onClosed: onClosed,
                             openTerminal: { openWorkspaceTerminal() },
@@ -542,53 +555,76 @@ struct AgentDetailView: View {
                     }
                     .equatable()
                 }
+            } else if let attach {
+                MainActorContent {
+                    let drawer = workspaceDrawer
+                    let canOpen = canOpenTerminal
+                    let hasTerminalArtifacts = console.existingChatStore(for: agent.id)?.artifacts.isEmpty == false
+                    KeyedContent(
+                        key: AgentTerminalSurfaceKey(
+                            pass: contentPass.number,
+                            attachID: ObjectIdentifier(attach),
+                            retainedEntryID: retainedAgent.map(ObjectIdentifier.init),
+                            canOpenTerminal: canOpen,
+                            isOpeningTerminal: openTerminal.isOpening || isResolvingTerminal,
+                            hasArtifacts: hasTerminalArtifacts,
+                            drawer: drawer)
+                    ) {
+                        AgentTerminalView(
+                            agent: agent,
+                            console: console,
+                            terminal: terminal,
+                            inputMode: inputMode,
+                            hosts: hosts,
+                            activity: activity,
+                            keyboardHandoff: keyboardHandoff,
+                            keyboardInset: keyboardInset,
+                            isOnStage: {
+                                isOnStage() && showsAgentTerminal
+                            },
+                            isCommandOnStage: {
+                                isVisible() && showsAgentTerminal
+                            },
+                            onSwitch: onSwitch,
+                            onClosed: onClosed,
+                            canOpenTerminal: canOpen,
+                            isOpeningTerminal: openTerminal.isOpening || isResolvingTerminal,
+                            openTerminal: { openWorkspaceTerminal() },
+                            showChanges: offersChanges ? { changes.open() } : nil,
+                            showFiles: offersFiles ? { showFiles() } : nil,
+                            showArtifacts: hasTerminalArtifacts ? { isShowingTerminalArtifacts = true } : nil,
+                            showWorktreeChanges: { directory in
+                                changes.open(directory: directory)
+                            },
+                            showChat: chatProgram == nil ? nil : { selectSurface(.chat) },
+                            session: session,
+                            attachStore: attach,
+                            retainedSurface: retainedAgent?.surfaceRetention,
+                            onRetainDeparture: retainedAgent.map { entry in
+                                { keepingKeyboard in
+                                    console.agentTerminals.release(
+                                        entry, ownerID: retentionOwnerID, keepingKeyboard: keepingKeyboard)
+                                }
+                            },
+                            workspaceDrawer: drawer,
+                            chatDepartures: AgentChatDepartures(
+                                opensOnChat: { opensOnChat($0) },
+                                awaitingKeyboardHide: $departureAwaitingKeyboardHide),
+                            inheritsKeyboardHandoff: !permitsRetention || retainedAgent != nil || isOwnViewer)
+                        .id(ObjectIdentifier(attach))
+                    }
+                    .equatable()
+                }
             } else {
-                AgentTerminalView(
-                    agent: agent,
-                    console: console,
-                    terminal: terminal,
-                    inputMode: inputMode,
-                    hosts: hosts,
-                    activity: activity,
-                    keyboardHandoff: keyboardHandoff,
-                    keyboardInset: keyboardInset,
-                    isOnStage: {
-                        isOnStage() && showsAgentTerminal
-                    },
-                    // A detail that lost its Host channel to another window
-                    // is still on screen, and its sheets still cover commands.
-                    isCommandOnStage: {
-                        isVisible() && showsAgentTerminal
-                    },
-                    onSwitch: onSwitch,
-                    onClosed: onClosed,
-                    canOpenTerminal: canOpenTerminal,
-                    isOpeningTerminal: openTerminal.isOpening || isResolvingTerminal,
-                    openTerminal: { openWorkspaceTerminal() },
-                    showChanges: offersChanges ? { changes.open() } : nil,
-                    showFiles: offersFiles ? { showFiles() } : nil,
-                    showWorktreeChanges: { directory in
-                        changes.open(directory: directory)
-                    },
-                    showChat: chatProgram == nil ? nil : { selectSurface(.chat) },
-                    session: session,
-                    attachStore: attach,
-                    retainedSurface: retainedAgent?.surfaceRetention,
-                    onRetainDeparture: retainedAgent.map { entry in
-                        { keepingKeyboard in
-                            console.agentTerminals.release(
-                                entry, ownerID: retentionOwnerID, keepingKeyboard: keepingKeyboard)
+                terminal.themes.selection(for: themeAppearance)
+                    .surfaceBackground(for: themeAppearance)
+                    .ignoresSafeArea(.all, edges: surfaceEdges)
+                    .background {
+                        if keyboardHandoff.isArmed {
+                            TerminalKeyboardHolderView()
                         }
-                    },
-                    workspaceDrawer: workspaceDrawer,
-                    chatDepartures: AgentChatDepartures(
-                        opensOnChat: { opensOnChat($0) },
-                        awaitingKeyboardHide: $departureAwaitingKeyboardHide),
-                    // Retention swaps `attach` on appear and rebuilds this
-                    // view; the build before that swap is a placeholder and
-                    // must not spend the keyboard handoff meant for the real one.
-                    inheritsKeyboardHandoff: !permitsRetention || retainedAgent != nil || isOwnViewer)
-                .id(ObjectIdentifier(attach))
+                    }
+                    .navigationBarBackButtonHidden(true)
             }
         }
         // Pushed as Hosts pushes a Host, so Back and the swipe are the
@@ -608,6 +644,32 @@ struct AgentDetailView: View {
             ) { path in
                 closeFiles()
                 if let text = ChangesReference.insertion(path) { insertIntoMessage(text) }
+            }
+        }
+        .sheet(isPresented: $isShowingTerminalArtifacts) {
+            if let existingChat = console.existingChatStore(for: agent.id) {
+                ChatArtifactsListView(
+                    chat: existingChat,
+                    isHostConnected: console.hostStatuses[agent.hostID] == .connected,
+                    offersFiles: offersFiles,
+                    canInsertPath: !console.isSavedChat(agent.id) && console.capabilities(for: agent.hostID).composerSend,
+                    agentDirectory: agent.directory,
+                    usesWindowsFiles: console.capabilities(for: agent.hostID).offersWindowsFiles,
+                    hostID: agent.hostID,
+                    openerTerminalID: agent.agent.terminalID,
+                    hostFileCache: console.hostFileCache,
+                    onOpenURL: { url in
+                        if let portPreview, portPreview.accepts(url) {
+                            if portPreview.open(url) { return }
+                        }
+                        openURL(url)
+                    },
+                    onInsertPath: { path in
+                        if let text = ChangesReference.insertion(path) { insertIntoMessage(text) }
+                    },
+                    onJumpToEntry: nil,
+                    onLoadOlder: existingChat.canLoadOlder ? { existingChat.loadOlder() } : nil
+                )
             }
         }
         .portPreview(
@@ -632,13 +694,6 @@ struct AgentDetailView: View {
             session.detailDidAppear(presenceKey)
             prepareRetainedAgent()
             updateFocus()
-        }
-        .task(id: visibleAntigravityPane) {
-            guard visibleAntigravityPane != nil else { return }
-            while !Task.isCancelled {
-                await console.refreshAntigravityBinding(for: agent)
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            }
         }
         .modifier(AgentFocusFeed(
             mount: mount,
@@ -763,7 +818,7 @@ struct AgentDetailView: View {
         .modifier(ConsoleDetailPresentationRegistration(
             agentID: agent.id,
             isPresenting: openTerminal.failure != nil || openTerminal.closeFailureMessage != nil
-                || terminalOpenFailure != nil || isChoosingTerminal))
+                || terminalOpenFailure != nil || isChoosingTerminal || isShowingTerminalArtifacts))
     }
 
     /// Routes a departure of the Agent's terminal page once the keyboard has
@@ -772,8 +827,6 @@ struct AgentDetailView: View {
         switch departure {
         case .switched(let id):
             onSwitch(id)
-        case .drawer(let target, _):
-            workspaceDrawer?.onSelect(target)
         }
     }
 
@@ -781,7 +834,8 @@ struct AgentDetailView: View {
     /// while the Workspace has nothing to switch to.
     private var workspaceDrawer: WorkspaceTerminalDrawer? {
         guard let onSelectTerminal else { return nil }
-        let terminals = console.terminals(on: agent.hostID, workspaceID: agent.agent.workspaceID)
+        let hostID = agent.hostID
+        let terminals = console.terminals(on: hostID, workspaceID: agent.agent.workspaceID)
         guard !terminals.isEmpty else { return nil }
         return WorkspaceTerminalDrawer(
             terminals: terminals,
@@ -800,7 +854,13 @@ struct AgentDetailView: View {
             onNewTerminal: agent.shellTerminalCreationRequest == nil
                 || !console.capabilities(for: agent.hostID).startsTerminals
                 ? nil : { createWorkspaceTerminal(fresh: true) },
-            isCreatingTerminal: isResolvingTerminal)
+            isCreatingTerminal: isResolvingTerminal,
+            readScreen: { [console] paneID in try await console.readTerminalScreen(paneID, on: hostID) },
+            agentStatus: { [console] target in console.agentStatus(of: target) },
+            opensOnChat: { target in
+                guard let agentID = target.agentID else { return false }
+                return agentID == agent.id ? effectiveSurface == .chat : opensOnChat(agentID)
+            })
     }
 
     private var workspaceShells: [ConsoleTerminal] {
@@ -979,6 +1039,41 @@ private struct AgentChatSurfaceKey: Equatable, Sendable {
     }
 }
 
+private struct AgentTerminalSurfaceKey: Equatable, Sendable {
+    let pass: Int
+    let attachID: ObjectIdentifier
+    let retainedEntryID: ObjectIdentifier?
+    let canOpenTerminal: Bool
+    let isOpeningTerminal: Bool
+    let hasArtifacts: Bool
+    let terminals: [ConsoleTerminal]?
+    let selectedPaneID: String?
+    let offersNewTerminal: Bool
+    let isCreatingTerminal: Bool
+
+    @MainActor
+    init(
+        pass: Int,
+        attachID: ObjectIdentifier,
+        retainedEntryID: ObjectIdentifier?,
+        canOpenTerminal: Bool,
+        isOpeningTerminal: Bool,
+        hasArtifacts: Bool,
+        drawer: WorkspaceTerminalDrawer?
+    ) {
+        self.pass = pass
+        self.attachID = attachID
+        self.retainedEntryID = retainedEntryID
+        self.canOpenTerminal = canOpenTerminal
+        self.isOpeningTerminal = isOpeningTerminal
+        self.hasArtifacts = hasArtifacts
+        terminals = drawer?.terminals
+        selectedPaneID = drawer?.selectedPaneID
+        offersNewTerminal = drawer?.onNewTerminal != nil
+        isCreatingTerminal = drawer?.isCreatingTerminal ?? false
+    }
+}
+
 /// The Shell Terminal tab an Agent detail created for Open Terminal, which
 /// Open Terminal goes back to rather than create another, until the
 /// inventory shows it closed. Before the inventory first lists it, its
@@ -1140,9 +1235,7 @@ final class AgentDetailMount {
 
 @MainActor
 private final class AgentDetailAttachReference {
-    var store: AgentAttachStore
-    /// Chat shows in the terminal's place; read by the Shell Terminal
-    /// return, which must not rejoin an Attach nothing shows.
+    var store: AgentAttachStore?
     var showsChat = false
-    init(_ store: AgentAttachStore) { self.store = store }
+    init(_ store: AgentAttachStore?) { self.store = store }
 }

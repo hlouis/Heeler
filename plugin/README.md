@@ -746,7 +746,31 @@ the app's update notice installs from that branch. See
   looked whole and never scanned. It says how many rows and columns the code
   needs, paints the code once the pane is large enough, and repaints it when
   the pane is resized.
-- The bundled price table is dated 2026-11-21 (also in Host Helper 0.5.12).
+- The bundled price table is dated 2026-12-03 (also in Host Helper 0.5.17).
+
+### Updating to 0.11.0
+
+- Plugin 0.11.0 (and Host Helper 0.5.17) reports models and the top 10
+  working directories for each day, today and the last 7 days, not only for
+  30 days, so Heeler can show what one day cost per directory. Older plugins
+  keep the 30-day lists, which Heeler shows with a note naming the update.
+- The report is built from the cache the plugin already keeps: the update
+  reads no Transcript again.
+
+### Updating to 0.12.0
+
+- Plugin 0.12.0 (and Host Helper 0.5.19) groups the working directories by
+  Git repository: a linked worktree, or a folder inside a checkout, counts
+  toward the repository's main checkout, and one folder reached through a
+  symlink or in another letter case counts once. A grouped directory lists
+  the top 20 directories it came from as `paths`, which Heeler shows when the
+  directory is tapped. Older plugins keep one entry per working directory.
+- A worktree that is gone keeps the repository it was last placed in. One
+  deleted before the update is placed by the worktrees beside it, by a folder
+  named after a repository, or, for an Antigravity CLI worktree, by the
+  workspace of the conversation that made it. Otherwise it stays on its own.
+- The report is built from the cache the plugin already keeps: the update
+  reads no Transcript again.
 
 ## Usage
 
@@ -754,8 +778,9 @@ Plugin 0.7.0 adds Usage for Claude Code and Codex on Linux and macOS Hosts, and
 plugin 0.10.0 (and Host Helper 0.5.8) adds Antigravity CLI (`agy`).
 Open the Host's Usage section in Heeler, then **View Usage Details** for
 today, 7-day and 30-day Token Usage, a daily chart, per-model totals and the
-top 10 working directories. Usage Limits show the account's windows and
-reset times; Codex shows only its default limit group.
+top 10 working directories, for each day and range from plugin 0.11.0 and
+grouped by Git repository from plugin 0.12.0. Usage Limits show the account's windows and reset times; Codex shows only its default
+limit group.
 
 The plugin reads Transcripts locally. Transcript contents stay on the Host;
 only aggregated usage, model names and directory paths reach Heeler over
@@ -1089,6 +1114,7 @@ the plugin config dir:
 | `debounce_ms`    | integer | Debounce sleep override for the alert notify hook. Default 5000. |
 | `activity_debounce_ms` | integer | Latest-wins debounce sleep for the Live Activity hook. Default 1500. |
 | `retry_delay_ms` | integer | Delay between retry attempts. Default 1000. |
+| `quiet_while_active_seconds` | integer | On macOS, skip a Blocked or Done push while the console is unlocked and the keyboard or mouse was used within this many seconds, because the user already sees the pane; the pane counts as notified, so the same status does not push later. Herdr TUI hosts only. Default 0 (off). |
 
 ### Hook event JSON (verified against herdr 0.7.5)
 

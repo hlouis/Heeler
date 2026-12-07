@@ -32,6 +32,9 @@ struct WorkspaceTerminalDetailView: View {
     @State private var isCreatingTerminal = false
     @State private var createFailure: String?
     @State private var retryID = 0
+    @State private var certProfileStore = SSHCertificateProfileStore.shared
+    @State private var certRenewal = SSHCertificateRenewalController()
+    @State private var pendingCertRetry = false
     /// A departure the terminal's screen made for an Agent that opens on
     /// Chat, while the keyboard goes down there. Held here, since that screen
     /// can go first: the pane a shell starts its Agent in stops being a
@@ -80,7 +83,7 @@ struct WorkspaceTerminalDetailView: View {
 
     /// The pool's entry while this screen shows its terminal.
     private var shownEntry: TerminalConnectionPool.Entry? {
-        guard let entry, console.terminalConnections.entries[poolKey] === entry else { return nil }
+        guard let entry, entry.isRetained else { return nil }
         return entry
     }
 
@@ -118,46 +121,107 @@ struct WorkspaceTerminalDetailView: View {
                     }
                 }
             } else if let entry = shownEntry {
-                ShellTerminalView(
-                    store: entry.store,
-                    agentID: .init(hostID: terminal.hostID, paneID: terminal.paneID),
-                    terminal: settings,
-                    activity: activity,
-                    isReturning: false,
-                    isClosingTerminal: isClosing,
-                    onCloseTerminal: console.capabilities(for: terminal.hostID).closeTab
-                        ? { @MainActor @Sendable in closeTerminal() } : nil,
-                    finishedMessage: console.terminalEndedMessage(keepingTo: corePin, on: terminal.hostID),
-                    managesLifecycle: false,
-                    offersTakeOver: console.capabilities(for: terminal.hostID).takeOver,
-                    surfaceRetention: entry.surfaceRetention,
-                    title: terminal.displayTitle,
-                    hostName: console.hostName(for: terminal.hostID),
-                    backTitle: backTitle,
-                    copyablePaneID: console.capabilities(for: terminal.hostID).copyablePaneID(terminal.paneID),
-                    workspaceDrawer: workspaceDrawer,
-                    keyboardHandoff: keyboardHandoff,
-                    backReturnsToAgent: false,
-                    startedAgentID: startedAgentID,
-                    onAgentStarted: { onSelectAgent($0) },
-                    chatDepartures: AgentChatDepartures(
-                        opensOnChat: { opensOnChat($0) },
-                        awaitingKeyboardHide: $departureAwaitingKeyboardHide),
-                    keyboardInsetOverride: keyboardInset,
-                    onBack: { onBack() })
+                MainActorContent {
+                    let drawer = workspaceDrawer
+                    let capabilities = console.capabilities(for: terminal.hostID)
+                    let finishedMessage = console.terminalEndedMessage(keepingTo: corePin, on: terminal.hostID)
+                    let hostName = console.hostName(for: terminal.hostID)
+                    let copyablePaneID = capabilities.copyablePaneID(terminal.paneID)
+                    let certificateProfileID = console.certificateProfileID(for: terminal.hostID)
+                    let isHostConnected = console.hostStatuses[terminal.hostID] == .connected
+                    KeyedContent(
+                        key: WorkspaceShellSurfaceKey(
+                            entryID: ObjectIdentifier(entry),
+                            title: terminal.displayTitle,
+                            isClosing: isClosing,
+                            startedAgentID: startedAgentID,
+                            offersCloseTab: capabilities.closeTab,
+                            offersTakeOver: capabilities.takeOver,
+                            finishedMessage: finishedMessage,
+                            hostName: hostName,
+                            copyablePaneID: copyablePaneID,
+                            certificateProfileID: certificateProfileID,
+                            isHostConnected: isHostConnected,
+                            drawerTerminals: drawer?.terminals,
+                            drawerSelectedPaneID: drawer?.selectedPaneID,
+                            drawerOffersNewTerminal: drawer?.onNewTerminal != nil,
+                            drawerIsCreatingTerminal: drawer?.isCreatingTerminal ?? false,
+                            backTitle: backTitle,
+                            themeAppearance: themeAppearance)
+                    ) {
+                        ShellTerminalView(
+                            store: entry.store,
+                            agentID: .init(hostID: terminal.hostID, paneID: terminal.paneID),
+                            terminal: settings,
+                            activity: activity,
+                            isReturning: false,
+                            isClosingTerminal: isClosing,
+                            onCloseTerminal: capabilities.closeTab
+                                ? { @MainActor @Sendable in closeTerminal() } : nil,
+                            finishedMessage: finishedMessage,
+                            managesLifecycle: false,
+                            offersTakeOver: capabilities.takeOver,
+                            surfaceRetention: entry.surfaceRetention,
+                            title: terminal.displayTitle,
+                            hostName: hostName,
+                            backTitle: backTitle,
+                            copyablePaneID: copyablePaneID,
+                            workspaceDrawer: drawer,
+                            keyboardHandoff: keyboardHandoff,
+                            backReturnsToAgent: false,
+                            startedAgentID: startedAgentID,
+                            onAgentStarted: { onSelectAgent($0) },
+                            chatDepartures: AgentChatDepartures(
+                                opensOnChat: { opensOnChat($0) },
+                                awaitingKeyboardHide: $departureAwaitingKeyboardHide),
+                            keyboardInsetOverride: keyboardInset,
+                            localScreen: { [console, hostID = terminal.hostID] paneID in
+                                console.localTerminalScreen(paneID, on: hostID)
+                            },
+                            readScreenBatch: { [console, hostID = terminal.hostID] paneIDs in
+                                await console.readTerminalScreens(paneIDs, on: hostID)
+                            },
+                            hostLatency: { [console, hostID = terminal.hostID] in
+                                console.hostLatencies[hostID]
+                            },
+                            certificateProfileID: certificateProfileID,
+                            isHostConnected: isHostConnected,
+                            onBack: { onBack() })
+                    }
+                    .equatable()
+                }
             } else if let failure {
                 terminalSurface {
-                    TerminalStatusDialog(
-                        systemImage: "exclamationmark.triangle",
-                        title: String(localized: "Couldn't Open Terminal"),
-                        message: failure,
-                        palette: themePalette,
-                        dimsBackground: false
-                    ) {
-                        Button("Try Again") { retryID += 1 }
-                            .buttonStyle(.terminalStatusPrimary)
-                        Button(backTitle) { onBack() }
-                            .buttonStyle(.terminalStatusSecondary)
+                    if console.hostStatuses[terminal.hostID] != .connected,
+                        let certIssue = certProfileStore.actionableIssue(
+                            forProfileID: console.certificateProfileID(for: terminal.hostID))
+                    {
+                        SSHCertificateTerminalStatusDialog(
+                            issue: certIssue,
+                            controller: certRenewal,
+                            hostName: console.hostName(for: terminal.hostID),
+                            palette: themePalette,
+                            dimsBackground: false,
+                            sourceID: "workspaceTerminal.\(terminal.hostID.uuidString)",
+                            accessibilityID: "workspaceTerminal.renewCertificate",
+                            onRenewed: { _, _ in pendingCertRetry = true }
+                        ) {
+                            Button(backTitle) { onBack() }
+                                .buttonStyle(.terminalStatusSecondary)
+                        }
+                    } else {
+                        TerminalStatusDialog(
+                            systemImage: "exclamationmark.triangle",
+                            title: String(localized: "Couldn't Open Terminal"),
+                            message: failure,
+                            palette: themePalette,
+                            dimsBackground: false
+                        ) {
+                            Button("Try Again") { retryID += 1 }
+                                .buttonStyle(.terminalStatusPrimary)
+                            Button(backTitle) { onBack() }
+                                .buttonStyle(.terminalStatusSecondary)
+                        }
                     }
                 }
             } else {
@@ -241,6 +305,13 @@ struct WorkspaceTerminalDetailView: View {
             Text(createFailure ?? "")
         }
         .portPreview(console: console, hostID: terminal.hostID, directory: terminal.pane.cwd)
+        .sshCertificateRenewalSheets(controller: certRenewal)
+        .retryAfterCertificateReconnect(
+            pending: $pendingCertRetry,
+            isHostConnected: console.hostStatuses[terminal.hostID] == .connected
+        ) {
+            retryID += 1
+        }
     }
 
     /// Routes as this screen now stands, which may have changed while the
@@ -251,8 +322,6 @@ struct WorkspaceTerminalDetailView: View {
             // The Agent may have ended while the keyboard went down.
             guard startedAgentID == id else { return }
             onSelectAgent(id)
-        case .drawer(let target, _):
-            workspaceDrawer?.onSelect(target)
         }
     }
 
@@ -268,7 +337,12 @@ struct WorkspaceTerminalDetailView: View {
                 else if target.id != terminal.id { onSelectTerminal(target) }
             },
             onNewTerminal: creationRequest == nil ? nil : { createTerminal() },
-            isCreatingTerminal: isCreatingTerminal)
+            isCreatingTerminal: isCreatingTerminal,
+            readScreen: { [console, hostID = terminal.hostID] paneID in
+                try await console.readTerminalScreen(paneID, on: hostID)
+            },
+            agentStatus: { [console] target in console.agentStatus(of: target) },
+            opensOnChat: { target in target.agentID.map(opensOnChat) ?? false })
     }
 
     /// A new tab opens beside this one, in its directory.
@@ -391,4 +465,24 @@ struct WorkspaceTerminalDetailView: View {
             }
         }
     }
+}
+
+private struct WorkspaceShellSurfaceKey: Equatable, Sendable {
+    let entryID: ObjectIdentifier
+    let title: String
+    let isClosing: Bool
+    let startedAgentID: ConsoleAgent.ID?
+    let offersCloseTab: Bool
+    let offersTakeOver: Bool
+    let finishedMessage: String?
+    let hostName: String?
+    let copyablePaneID: String?
+    let certificateProfileID: String?
+    let isHostConnected: Bool
+    let drawerTerminals: [ConsoleTerminal]?
+    let drawerSelectedPaneID: String?
+    let drawerOffersNewTerminal: Bool
+    let drawerIsCreatingTerminal: Bool
+    let backTitle: String
+    let themeAppearance: ColorScheme
 }

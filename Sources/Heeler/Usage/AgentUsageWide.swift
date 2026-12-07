@@ -2,33 +2,44 @@ import SwiftUI
 
 /// The breakdown as a table, for an iPad's wide layout: rank, name, Host,
 /// estimated API cost and tokens.
-struct AgentUsageBreakdownTable: View {
+struct AgentUsageBreakdownTable: View, Equatable {
     let scope: AgentUsageScope
     let kind: AgentUsageBreakdown.Kind
     let metric: AgentUsageMetric
+    let period: AgentUsagePeriod
     var limit = 5
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
 
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.scope == rhs.scope
+            && lhs.kind == rhs.kind
+            && lhs.metric == rhs.metric
+            && lhs.period == rhs.period
+            && lhs.limit == rhs.limit
+    }
+
     private var showsHost: Bool { kind == .directories && scope.included.count > 1 }
+    private var showsDisclosure: Bool { kind == .directories }
 
     var body: some View {
-        let rows = AgentUsageBreakdown.rows(kind, in: scope, locale: locale, calendar: calendar)
-        let largest = rows.map { metric.value(of: $0.summary) }.max() ?? 0
+        let summary = AgentUsageBreakdown.rowSummary(
+            kind, in: scope, period: period, metric: metric, locale: locale, calendar: calendar)
+        let rows = summary.rows
         VStack(spacing: 0) {
             line(rank: Text("#"), name: Text(kind == .models ? "Model" : kind == .directories ? "Directory" : "Day"),
-                host: Text("Host"), cost: Text("Est. cost"), tokens: Text("Tokens"))
+                host: Text("Host"), cost: Text("Est. cost"), tokens: Text("Tokens"), disclosure: false)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 8)
                 .accessibilityHidden(true)
             ForEach(Array(rows.prefix(limit).enumerated()), id: \.element.id) { index, row in
                 Divider()
-                rowView(row, rank: index + 1, largest: largest)
+                rowView(row, rank: index + 1, summary: summary)
             }
             if rows.isEmpty {
                 Divider()
-                Text("Nothing recorded in the last 30 days.")
+                Text(period.emptyText)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -37,23 +48,37 @@ struct AgentUsageBreakdownTable: View {
             HStack {
                 if rows.count > limit {
                     NavigationLink(kind.showAll(rows.count)) {
-                        List {
-                            AgentUsageBreakdown(scope: scope, kind: kind, metric: metric)
-                        }
-                        .navigationTitle("\(kind.title) · Last 30 days")
-                        .navigationBarTitleDisplayMode(.inline)
+                        AgentUsageBreakdownPage(
+                            scope: scope, kind: kind, metric: metric, period: period,
+                            title: AgentUsageBreakdown.title(kind, period: period, locale: locale, calendar: calendar))
                     }
                 }
                 Spacer(minLength: 8)
-                Text("Last 30 days").font(.footnote).foregroundStyle(.secondary)
+                Text(period.name(locale: locale, calendar: calendar)).font(.footnote).foregroundStyle(.secondary)
             }
             .frame(minHeight: 44)
         }
     }
 
-    private func rowView(_ row: AgentUsageBreakdown.Row, rank: Int, largest: Double) -> some View {
-        // The bar under a name is relative to the largest row's.
-        let share = largest > 0 ? metric.value(of: row.summary) / largest : 0
+    @ViewBuilder
+    private func rowView(_ row: AgentUsageBreakdown.Row, rank: Int, summary: AgentUsageBreakdown.RowSummary) -> some View {
+        if !row.hasChildren {
+            rowContent(row, rank: rank, summary: summary)
+        } else {
+            NavigationLink {
+                AgentUsageBreakdownPage(
+                    scope: scope, kind: kind, metric: metric, period: period, directory: row.id,
+                    title: AgentUsageBreakdown.directoryTitle(row.title, period: period, locale: locale, calendar: calendar))
+            } label: {
+                rowContent(row, rank: rank, summary: summary)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func rowContent(_ row: AgentUsageBreakdown.Row, rank: Int, summary: AgentUsageBreakdown.RowSummary) -> some View {
+        let formatted = summary.formatted(for: row, locale: locale)
+        let share = formatted.barShare
         let color = row.program.map(AgentUsageStyle.color(for:)) ?? Color.secondary
         let name = HStack(spacing: 8) {
             Circle().fill(color).frame(width: 8, height: 8).opacity(row.program == nil ? 0 : 1)
@@ -62,9 +87,15 @@ struct AgentUsageBreakdownTable: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
-                color.frame(width: max(32 * share, 3), height: 2)
-                    .clipShape(.capsule)
-                    .accessibilityHidden(true)
+                if let parts = row.parts {
+                    AgentUsagePartsBar(parts: parts, metric: metric, share: max(share, 3 / 32), height: 2)
+                        .equatable()
+                        .frame(width: 32)
+                } else {
+                    color.frame(width: max(32 * share, 3), height: 2)
+                        .clipShape(.capsule)
+                        .accessibilityHidden(true)
+                }
             }
         }
         return line(
@@ -72,10 +103,79 @@ struct AgentUsageBreakdownTable: View {
             name: name,
             host: Text(row.host ?? "").foregroundStyle(.secondary),
             cost: Text(AgentUsageStyle.cost(row.summary.estimatedCostUSD, locale: locale)).fontWeight(.semibold),
-            tokens: Text(AgentUsageStyle.tokens(row.summary.tokens.total, locale: locale)).foregroundStyle(.secondary))
+            tokens: Text(AgentUsageStyle.tokens(row.summary.tokens.total, locale: locale)).foregroundStyle(.secondary),
+            disclosure: row.hasChildren)
             .font(.body)
             .frame(minHeight: 44)
+            .contentShape(.rect)
             .accessibilityElement(children: .combine)
+            .accessibilityValue(formatted.accessibilityParts)
+    }
+
+    private func line(
+        rank: some View, name: some View, host: some View, cost: some View, tokens: some View, disclosure: Bool
+    ) -> some View {
+        HStack(spacing: 12) {
+            rank.frame(width: 18, alignment: .leading)
+            name.frame(maxWidth: .infinity, alignment: .leading)
+            if showsHost {
+                host.lineLimit(1).frame(width: 120, alignment: .leading)
+            }
+            cost.lineLimit(1).fixedSize().frame(minWidth: 96, alignment: .trailing)
+            tokens.lineLimit(1).frame(width: 56, alignment: .trailing)
+            if showsDisclosure {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .opacity(disclosure ? 1 : 0)
+                    .frame(width: 10)
+                    .accessibilityHidden(true)
+            }
+        }
+        .monospacedDigit()
+    }
+}
+
+struct AgentUsageBreakdownTablePlaceholder: View {
+    let kind: AgentUsageBreakdown.Kind
+    let showsHost: Bool
+    let periodName: String
+    var limit = 5
+
+    var body: some View {
+        VStack(spacing: 0) {
+            line(rank: Text("#"), name: Text(kind == .models ? "Model" : kind == .directories ? "Directory" : "Day"),
+                host: Text("Host"), cost: Text("Est. cost"), tokens: Text("Tokens"))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 8)
+            ForEach(0..<limit, id: \.self) { index in
+                Divider()
+                line(
+                    rank: Text(verbatim: (index + 1).formatted()).foregroundStyle(.secondary),
+                    name: HStack(spacing: 8) {
+                        Circle().fill(Color.primary.opacity(0.18)).frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: "claude-sonnet-4-5").lineLimit(1)
+                            Color.primary.opacity(0.16).frame(width: 24, height: 2).clipShape(.capsule)
+                        }
+                    },
+                    host: Text(verbatim: "Mac Studio").foregroundStyle(.secondary),
+                    cost: Text(verbatim: "US$0,000.00").fontWeight(.semibold),
+                    tokens: Text(verbatim: "000M").foregroundStyle(.secondary))
+                    .font(.body)
+                    .frame(minHeight: 44)
+                    .redacted(reason: .placeholder)
+                    .agentUsageShimmer()
+            }
+            Divider()
+            HStack {
+                Spacer(minLength: 8)
+                Text(periodName).font(.footnote).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 44)
+        }
+        .accessibilityHidden(true)
     }
 
     private func line(
@@ -89,6 +189,9 @@ struct AgentUsageBreakdownTable: View {
             }
             cost.lineLimit(1).frame(width: 96, alignment: .trailing)
             tokens.lineLimit(1).frame(width: 56, alignment: .trailing)
+            if kind == .directories {
+                Color.clear.frame(width: 10)
+            }
         }
         .monospacedDigit()
     }
@@ -99,10 +202,11 @@ struct AgentUsageBreakdownTable: View {
 /// Host with several Accounts, a card per Account and per other program.
 struct AgentUsageLimitsStrip: View {
     let entries: [AgentUsageHostEntry]
+    var isLoading = false
     let showDetails: () -> Void
 
     var body: some View {
-        let activeEntries = Self.activeEntries(entries)
+        let activeEntries = isLoading ? entries : Self.activeEntries(entries)
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text("Usage Limits").font(.title3.bold())
@@ -114,9 +218,12 @@ struct AgentUsageLimitsStrip: View {
                 Spacer(minLength: 8)
                 Button("Details", action: showDetails)
             }
-            if let cards = Self.accountCards(activeEntries) {
+            if !isLoading, let cards = Self.accountCards(activeEntries) {
+                let firstEntry = activeEntries.first
                 AgentUsageTwoColumns(items: cards) { card in
-                    readingCard(card)
+                    readingCard(
+                        card,
+                        isRefreshing: firstEntry?.reading.isRefreshingLimits(for: card.program) ?? false)
                 }
             } else if activeEntries.isEmpty {
                 Button(action: showDetails) {
@@ -164,12 +271,19 @@ struct AgentUsageLimitsStrip: View {
         VStack(alignment: .leading, spacing: 10) {
             Label(entry.name, systemImage: "desktopcomputer")
                 .font(.headline)
-            if case .available(let report) = entry.store.state {
+            if isLoading || (entry.isConnected && entry.store.isInitialLoading && !entry.store.hasReadyLimits) {
+                ForEach(0..<2, id: \.self) { _ in
+                    Divider()
+                    placeholderRow
+                }
+            } else if case .available(let report) = entry.store.state {
                 ForEach(Self.activeReadings(for: report)) { reading in
                     Divider()
                     HStack(alignment: .top, spacing: 12) {
                         name(reading)
-                        readingContent(reading)
+                        readingContent(
+                            reading,
+                            isRefreshing: entry.reading.isRefreshingLimits(for: reading.program))
                     }
                 }
             } else {
@@ -180,6 +294,29 @@ struct AgentUsageLimitsStrip: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(cardBackground)
+    }
+
+    private var placeholderRow: some View {
+        HStack(alignment: .top, spacing: 12) {
+            HStack(spacing: 7) {
+                Circle().fill(Color.primary.opacity(0.18)).frame(width: 8, height: 8)
+                Text(verbatim: "Claude Code").font(.subheadline.weight(.semibold))
+            }
+            .frame(width: 130, alignment: .leading)
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(0..<2, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: "Weekly").font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: "00% 0d 0h").font(.subheadline.weight(.semibold))
+                        Capsule().fill(Color.primary.opacity(0.14)).frame(height: 4)
+                    }
+                    .frame(maxWidth: 120, alignment: .leading)
+                }
+            }
+        }
+        .redacted(reason: .placeholder)
+        .agentUsageShimmer()
+        .accessibilityHidden(true)
     }
 
     /// A Host card row's program, with the Claude Code Account on its own
@@ -207,7 +344,7 @@ struct AgentUsageLimitsStrip: View {
 
     /// One program's or one Account's card, for a Host with several
     /// Accounts; the cards in a row share its height.
-    private func readingCard(_ reading: AgentUsageLimitsCard) -> some View {
+    private func readingCard(_ reading: AgentUsageLimitsCard, isRefreshing: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if case .limits(_, let program, let account, let limits) = reading {
                 AgentUsageProgramTitle(program: program, account: account, plan: limits.plan)
@@ -215,7 +352,7 @@ struct AgentUsageLimitsStrip: View {
                 AgentUsageProgramTitle(program: reading.program, account: reading.account)
             }
             Divider()
-            readingContent(reading)
+            readingContent(reading, isRefreshing: isRefreshing)
         }
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -224,10 +361,12 @@ struct AgentUsageLimitsStrip: View {
     }
 
     @ViewBuilder
-    private func readingContent(_ reading: AgentUsageLimitsCard) -> some View {
+    private func readingContent(_ reading: AgentUsageLimitsCard, isRefreshing: Bool) -> some View {
         switch reading {
         case .limits(_, let program, _, let limits):
-            AgentUsageLimitsView(program: program, limits: limits, showsTitle: false, style: .columns)
+            AgentUsageLimitsView(
+                program: program, limits: limits, showsTitle: false, style: .columns,
+                isRefreshing: isRefreshing)
         case .unread(_, _, _, let reason):
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
@@ -269,6 +408,7 @@ struct AgentUsageLimitsPage: View {
                 hostLimits(entry)
             }
             if entries.count == 1, let entry = entries.first,
+                !entry.store.isInitialLoading,
                 case .available = entry.store.state {
                 tokenUsageCard(entry)
             }
@@ -278,7 +418,19 @@ struct AgentUsageLimitsPage: View {
 
     @ViewBuilder
     private func hostLimits(_ entry: AgentUsageHostEntry) -> some View {
-        if case .available(let report) = entry.store.state {
+        if entry.isConnected && entry.store.isInitialLoading && !entry.store.hasReadyLimits {
+            HStack(alignment: .top, spacing: 30) {
+                VStack(alignment: .leading, spacing: 16) {
+                    loadingLimitsCard
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 16) {
+                    loadingLimitsCard
+                    if entry.id == entries.first?.id { perHostCard }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        } else if case .available(let report) = entry.store.state {
             let cards = AgentUsageLimitsCard.readings(for: report)
             HStack(alignment: .top, spacing: 30) {
                 VStack(alignment: .leading, spacing: 16) {
@@ -310,17 +462,18 @@ struct AgentUsageLimitsPage: View {
         if case .limits(_, let program, _, _) = card, card.isOff {
             AgentUsageLimitsOffLink(program: program, hostID: entry.id, isCard: true)
         } else {
-            readingCard(card)
+            readingCard(card, isRefreshing: entry.reading.isRefreshingLimits(for: card.program))
         }
     }
 
-    private func readingCard(_ card: AgentUsageLimitsCard) -> some View {
+    private func readingCard(_ card: AgentUsageLimitsCard, isRefreshing: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 12) {
                 switch card {
                 case .limits(_, let program, let account, let limits):
                     AgentUsageProgramTitle(program: program, account: account, plan: limits.plan)
-                    AgentUsageLimitsView(program: program, limits: limits, showsTitle: false)
+                    AgentUsageLimitsView(
+                        program: program, limits: limits, showsTitle: false, isRefreshing: isRefreshing)
                 case .unread(_, let program, let account, let reason):
                     AgentUsageUncountedAccount(program: program, account: account, reason: reason)
                 }
@@ -336,6 +489,37 @@ struct AgentUsageLimitsPage: View {
                     .padding(.horizontal, 18)
             }
         }
+    }
+
+    private var loadingLimitsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 7) {
+                Circle().fill(Color.primary.opacity(0.18)).frame(width: 8, height: 8)
+                Text(verbatim: "Claude Code").font(.headline)
+            }
+            Text(verbatim: "From Claude Code · updated 1 minute ago")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(0..<2, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(verbatim: "Weekly")
+                        Spacer()
+                        Text(verbatim: "00%").font(.title3.weight(.semibold))
+                    }
+                    Capsule().fill(Color.primary.opacity(0.14)).frame(height: 6)
+                    Text(verbatim: "Resets Dec 10, 12:00 PM")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .redacted(reason: .placeholder)
+        .agentUsageShimmer()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(cardBackground)
+        .accessibilityHidden(true)
     }
 
     private var perHostCard: some View {
@@ -355,7 +539,7 @@ struct AgentUsageLimitsPage: View {
     }
 
     private func tokenUsageCard(_ entry: AgentUsageHostEntry) -> some View {
-        let scope = AgentUsageScope(readings: [entry.reading])
+        let scope = AgentUsageScope.cached(for: [entry.reading])
         let total = scope.total(.last30Days)
         return HStack(alignment: .top, spacing: 14) {
             Image(systemName: "chart.bar.xaxis").foregroundStyle(.secondary)

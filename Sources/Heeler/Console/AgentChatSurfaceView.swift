@@ -56,6 +56,9 @@ struct AgentChatSurfaceView: View {
     @State private var followRequest = 0
     @State private var collapseRequest = 0
     @State private var collapseControlHeight: CGFloat = 0
+    @State private var artifactControlHeight: CGFloat = 0
+    @State private var entryJumpRequest: ChatTimelineEntryJumpRequest?
+    @State private var entryJumpSequence = 0
     /// Whether this Chat has offered the Workspace terminals drawer
     /// (`edgeHandleReserve`).
     @State private var hasOfferedWorkspaceDrawer = false
@@ -69,11 +72,15 @@ struct AgentChatSurfaceView: View {
     @State private var extensionFlow: HeelersExtensionFlow?
     @State private var showsDroidHook = false
     @State private var ampInstall: AmpPluginInstallSheet.Request?
-    @State private var closeRequest = AgentCloseRequest.closeAgent
+    @State private var closeRequest = AgentCloseRequest.closeAgent(losing: [])
     @State private var sharedModals = AgentSurfaceModalState()
     @State private var previewedFile: HostFilePreview?
     @State private var previewPace = HostFilePace()
     @State private var switchQuestion: SwitchQuestion?
+    @State private var switchTask: Task<Void, Never>?
+    @State private var switchTaskID: UUID?
+    @State private var pendingSettingsWatcher: Task<Void, Never>?
+    @State private var pendingSettingsWatcherID: UUID?
     private var switchingSetting: AgentSettingOverrides.Setting? {
         get { session.settingOverrides.switchingSetting }
         nonmutating set { session.settingOverrides.switchingSetting = newValue }
@@ -86,13 +93,15 @@ struct AgentChatSurfaceView: View {
     @State private var agyModels: [AgyModelCatalog.Choice] = []
     private var codexModelCatalog: CodexModelCatalog { chat?.codexModelCatalog ?? .fallback }
     @State private var permissionErrorMessage: String?
-    /// The Workspace drawer's panel, while the back header's menu owns it.
-    @State private var isHeaderDrawerOpen = false
+    @State private var isShowingTerminalOverview = false
+    @State private var terminalOverviewCarriesKeyboard = false
     /// The Background Work strip's height over the staging bar; zero while
     /// it lists nothing.
     @State private var backgroundWorkHeight: CGFloat = 0
     @State private var isShowingBackgroundWork = false
     @State private var isShowingSwarm = false
+    @State private var isShowingSteps = false
+    @State private var isShowingArtifacts = false
     @State private var isChoosingConversation = false
     @State private var conversationSwitch: ChatSwitchRequest?
     /// The row the Background Work sheet opened from.
@@ -102,10 +111,13 @@ struct AgentChatSurfaceView: View {
     @State private var windowControlsHeight: CGFloat = 0
     @State private var checkAgain: ChatCheckAgainHold?
     @State private var checkAgainTask: Task<Void, Never>?
+    @State private var certProfileStore = SSHCertificateProfileStore.shared
+    @State private var certRenewal = SSHCertificateRenewalController()
     /// Shared with the terminal: one reading preference across surfaces.
     @AppStorage("agent.back-header-expanded") private var isBackHeaderExpanded = false
     @AppStorage(ChatFoldSettings.defaultsKey) private var foldsFinishedTurns = true
     @AppStorage(ChatBackgroundWorkStyle.foldedDefaultsKey) private var foldsBackgroundWork = false
+    @AppStorage(ChatStepsStyle.foldedDefaultsKey) private var foldsSteps = false
     @AppStorage(ChatTextSettings.sizeOffsetKey) private var textSizeOffset = ChatTextSettings.defaultSizeOffset
     @AppStorage(ChatTextSettings.fontKey) private var chatFont = ChatFontOption.system
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -178,9 +190,22 @@ struct AgentChatSurfaceView: View {
             })
     }
 
-    /// The Agent's Chat; nil while its Host is not in the catalog.
+    private var hasLeftCore: Bool {
+        console.hasLeftCore(session.corePin, on: agent.hostID)
+    }
+
+    private var chatDeparture: ChatAgentDeparture? {
+        if hasLeftCore {
+            return .leftCore(
+                console.terminalEndedMessage(keepingTo: session.corePin, on: agent.hostID)
+                    ?? TerminalStatusPresentation.coreGoneMessage)
+        }
+        return console.chatDeparture(of: agent.id)
+    }
+
     private var chat: AgentChatStore? {
-        console.chatStore(for: agent, program: program)
+        guard !hasLeftCore else { return nil }
+        return console.chatStore(for: agent, program: program)
     }
 
     var body: some View {
@@ -211,6 +236,8 @@ struct AgentChatSurfaceView: View {
                 || isConfirmingClose
                 || isShowingBackgroundWork
                 || isShowingSwarm
+                || isShowingSteps
+                || isShowingArtifacts
                 || switchQuestion != nil
                 || openCodeEditFlow != nil
                 || extensionFlow != nil
@@ -219,7 +246,9 @@ struct AgentChatSurfaceView: View {
                 || isChoosingConversation
                 || conversationSwitch != nil
                 || previewedFile != nil
-                || permissionErrorMessage != nil,
+                || isShowingTerminalOverview
+                || permissionErrorMessage != nil
+                || certRenewal.pendingManualPaste != nil,
             isOnStage: { @MainActor in isOnStage() },
             toggleInputMode: nil,
             inputMode: .composer))
@@ -240,6 +269,7 @@ struct AgentChatSurfaceView: View {
             session: session,
             skills: skills,
             onInsertSkill: { composer.insertIntoDraft($0.chatInsertionText) },
+            onInsertSnippet: { composer.insertIntoDraft($0.body) },
             onSwitchAgent: { switchToAgent($0) },
             onDismissCloseFailure: { closer.dismissFailure() }))
         .sheet(isPresented: $isShowingBackgroundWork) {
@@ -257,6 +287,43 @@ struct AgentChatSurfaceView: View {
                     ChatSwarmSheet(
                         chat: chat, isHostConnected: isHostConnected, sheetPresentation: $0)
                 }
+            }
+        }
+        .sheet(isPresented: $isShowingSteps) {
+            if let chat {
+                ConsoleSheetContent(ConsoleSheetPresentation(horizontalSizeClass: horizontalSizeClass)) {
+                    ChatStepsSheet(chat: chat, sheetPresentation: $0)
+                }
+            }
+        }
+        .sheet(isPresented: $isShowingArtifacts) {
+            if let chat {
+                ChatArtifactsListView(
+                    chat: chat,
+                    isHostConnected: isHostConnected,
+                    offersFiles: showFiles != nil,
+                    canInsertPath: showsChatInput && !console.isSavedChat(agent.id),
+                    agentDirectory: agent.directory,
+                    usesWindowsFiles: console.capabilities(for: agent.hostID).offersWindowsFiles,
+                    hostID: agent.hostID,
+                    openerTerminalID: agent.agent.terminalID,
+                    hostFileCache: console.hostFileCache,
+                    onOpenURL: { url in
+                        if let portPreview, portPreview.accepts(url) {
+                            composerKeyboardDismissRequest += 1
+                            if portPreview.open(url) { return }
+                        }
+                        openURL(url)
+                    },
+                    onInsertPath: { path in
+                        composer.insertIntoDraft(path)
+                    },
+                    onJumpToEntry: { entryID in
+                        entryJumpSequence += 1
+                        entryJumpRequest = ChatTimelineEntryJumpRequest(token: entryJumpSequence, entryID: entryID)
+                    },
+                    onLoadOlder: chat.canLoadOlder ? { chat.loadOlder() } : nil
+                )
             }
         }
         .sheet(isPresented: $isChoosingConversation) {
@@ -277,6 +344,10 @@ struct AgentChatSurfaceView: View {
         .fullScreenCover(item: $previewedFile) { preview in
             filePreview(preview)
         }
+        .workspaceTerminalOverview(
+            isPresented: $isShowingTerminalOverview, drawer: workspaceDrawer,
+            screenColors: terminal.themes.selection(for: themeAppearance).screenColors(for: themeAppearance),
+            onPick: pickFromTerminalOverview)
         .alert("Couldn't Change Setting", isPresented: Binding(
             get: { permissionErrorMessage != nil },
             set: { if !$0 { permissionErrorMessage = nil } })
@@ -285,6 +356,7 @@ struct AgentChatSurfaceView: View {
         } message: {
             Text(permissionErrorMessage ?? "")
         }
+        .sshCertificateRenewalSheets(controller: certRenewal)
     }
 
     private func filePreview(_ preview: HostFilePreview) -> some View {
@@ -298,7 +370,10 @@ struct AgentChatSurfaceView: View {
             composer.insertIntoDraft(path)
             previewedFile = nil
         }
-        return HostFilePreviewView(preview: preview, insertPath: showFiles == nil ? nil : insert)
+        return HostFilePreviewView(
+            preview: preview,
+            insertPath: showFiles != nil && showsChatInput && !console.isSavedChat(agent.id) ? insert : nil
+        )
             .onDisappear { preview.discard() }
     }
 
@@ -309,6 +384,10 @@ struct AgentChatSurfaceView: View {
             isHoldingTopJump = false
             chat?.hide(viewerID)
             composer.voice.composerDidLeaveScreen()
+            switchTask?.cancel()
+            cancelPendingSettingsWatcher()
+            session.settingOverrides.clearPendingModelAndEffort()
+            composer.setCommandMode(false)
             answerSwitch(false)
             cancelCheckAgain()
             stageExit = nil
@@ -324,10 +403,11 @@ struct AgentChatSurfaceView: View {
             stageExit?.cancel()
             stageExit = nil
             if isOnStage() {
-                // The outgoing surface may have paused the shared inset for
-                // its tools dock.
                 prepareComposerKeyboardPresentation(composerKeyboardPresentation)
                 chat?.show(viewerID)
+                if session.settingOverrides.hasPendingModelOrEffort {
+                    schedulePendingSettingsFlush()
+                }
             }
             // The dissolve waits for the list's first positioned layout;
             // anything else is in place as it appears.
@@ -350,7 +430,9 @@ struct AgentChatSurfaceView: View {
                 revision: feed.revision,
                 history: feed.history,
                 outputs: feed.outputs,
-                rawEntries: transcript?.entries ?? [])
+                shellCommands: feed.shellCommands,
+                rawEntries: transcript?.entries ?? [],
+                rawTurns: transcript?.turns ?? [])
             activeTimeline.updateIfNeeded(
                 conversation: feed.generation,
                 input: ChatTimelineInput(
@@ -358,7 +440,7 @@ struct AgentChatSurfaceView: View {
                     pending: feed.pending,
                     older: feed.older,
                     entriesRevision: resolved.entriesRevision),
-                turns: transcript?.turns ?? [], precedingTurnEnd: transcript?.precedingTurnEnd, signals: feed.signals,
+                turns: resolved.turns, precedingTurnEnd: transcript?.precedingTurnEnd, signals: feed.signals,
                 isReady: feed.isReady)
         }
         .onChange(of: sentMessages, initial: true) { previous, messages in
@@ -367,9 +449,7 @@ struct AgentChatSurfaceView: View {
             let earlier = Set(previous.map(\.id))
             if messages.contains(where: { !earlier.contains($0.id) }) { followRequest += 1 }
         }
-        .onChange(of: composer.composedDraft) { _, draft in
-            chat?.draftDidChange(to: draft)
-        }
+        .modifier(ComposerDraftWatch(chat: chat, composer: composer, skills: skills))
         .onChange(of: chat.map(ObjectIdentifier.init)) {
             ChatStageEntry.chatDidChange(to: chat, viewer: viewerID, isOnStage: isOnStage())
             // A wait after a disappear holds the Chat it began with, so it
@@ -383,10 +463,14 @@ struct AgentChatSurfaceView: View {
                 composer.bindChatDraft(to: session, program: program)
             }
         }
-        .onChange(of: chat?.conversationGeneration, initial: true) { _, generation in
+        .onChange(of: chat?.conversationGeneration, initial: true) { previous, generation in
             guard generation != nil else { return }
             welcomeModel = nil
             welcomeEffort = nil
+            if previous != generation {
+                cancelPendingSettingsWatcher()
+                session.settingOverrides.clearPendingModelAndEffort()
+            }
         }
         .modifier(ComposerFollowWatch(chat: chat, composer: composer))
         .onChange(of: chat?.sendStatuses, initial: true) { _, statuses in
@@ -397,20 +481,29 @@ struct AgentChatSurfaceView: View {
             if isSwitching { whatsNew?.chatResumeTipDidFinish() }
         }
         .onChange(of: showsBlockedCard) { _, isReplaced in
-            if isReplaced { composer.voice.cancel() }
+            if isReplaced {
+                composer.voice.cancel()
+                composer.setCommandMode(false)
+            }
             guard isReplaced, composerKeyboardPresentation == .tools else { return }
             prepareComposerKeyboardPresentation(.hidden)
             composerKeyboardPresentation = .hidden
         }
-        .onChange(of: composer.draft.hasPrefix("/"), initial: true) { _, opensMenu in
-            guard opensMenu, let skills else { return }
-            Task { await skills.loadIfNeeded() }
+        .onChange(of: supportsCommandMode) { _, supported in
+            if !supported, composer.isCommandMode {
+                composer.setCommandMode(false)
+            }
         }
         .onChange(of: skillNames, initial: true) { _, names in
             chat?.skillsDidLoad(names)
         }
         .onChange(of: isHostConnected, initial: true) { _, isConnected in
-            if isConnected { previewPace.reset() }
+            if isConnected {
+                previewPace.reset()
+            } else {
+                cancelPendingSettingsWatcher()
+                session.settingOverrides.clearPendingModelAndEffort()
+            }
             chat?.hostConnectionChanged(isConnected)
         }
         // The transcript records the mode as snapshots, and not every change
@@ -437,17 +530,39 @@ struct AgentChatSurfaceView: View {
         program == .agy && console.capabilities(for: agent.hostID).checksAntigravityChat
     }
 
-    private var isCheckingAntigravityConversation: Bool {
-        chat != nil && isCheckedAntigravity && console.awaitsAntigravityCheck(agent.id)
-    }
-
-    private var headerStatusTitle: String? {
-        if let recovery = console.connectionRecoveryTitle(for: agent.hostID) { return recovery }
-        return isCheckingAntigravityConversation ? String(localized: "Checking conversation…") : nil
+    private var headerStatus: AgentDetailHeaderStatus? {
+        if let title = console.connectionRecoveryTitle(for: agent.hostID) {
+            return AgentDetailHeaderStatus(title: title)
+        }
+        for line in statusLines {
+            guard let status = line.titleStatus else { continue }
+            var header = AgentDetailHeaderStatus(
+                title: status.title, systemImage: status.systemImage, detail: status.detail.map { .text($0) })
+            switch line {
+            case .readFailure:
+                header.recovery = .init(explanation: line.text, actionTitle: String(localized: "Retry"))
+            case .readTimedOut:
+                header.detail = .retryCountdown(nextAttempt: chat?.timeoutRetry?.nextAttempt)
+                header.recovery = .init(explanation: line.text, actionTitle: String(localized: "Retry Now"))
+            case .notConnected, .unavailable, .launch, .departure:
+                break
+            }
+            return header
+        }
+        return nil
     }
 
     private var showsChatInput: Bool {
         !console.capabilities(for: agent.hostID).readOnlyChatPrograms.contains(program)
+    }
+
+    private var supportsCommandMode: Bool {
+        switch program {
+        case .agy, .claude, .codex, .pi, .omp, .grok, .opencode:
+            !console.isSavedChat(agent.id) && showsChatInput
+        case .amp, .droid, .devin:
+            false
+        }
     }
 
     private var chatSurface: some View {
@@ -462,17 +577,8 @@ struct AgentChatSurfaceView: View {
             }
         }
         .overlay {
-            if let workspaceDrawer {
-                let drawer = keyboardCarryingDrawer(workspaceDrawer).palette(themePalette)
-                // The back header's menu stands in for the edge handle
-                // while the header is out; folded, the handle comes back.
-                if isBackHeaderExpanded {
-                    drawer.openedFromHeader(
-                        $isHeaderDrawerOpen,
-                        panelTop: backHeaderTop + AgentDetailHeader.controlSize + 8)
-                } else {
-                    drawer
-                }
+            if let workspaceDrawer, !isBackHeaderExpanded {
+                workspaceDrawer.opening(openTerminalOverview).palette(themePalette)
             }
         }
         // Above the staging bar, which stays next to the Composer it feeds.
@@ -520,6 +626,9 @@ struct AgentChatSurfaceView: View {
         .animation(
             reduceMotion ? nil : .spring(response: 0.266, dampingFraction: 1),
             value: foldsBackgroundWork)
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.266, dampingFraction: 1),
+            value: foldsSteps)
         // In place at the system keyboard's last height, as on the terminal,
         // and shown only while the Composer has switched to it.
         .overlay(alignment: .bottom) {
@@ -552,7 +661,8 @@ struct AgentChatSurfaceView: View {
                     agentActions: composerActions,
                     surfaceSwitch: terminalSurfaceSwitch,
                     title: AgentDetailHeaderTitle(agent, sessionID: chatSessionID),
-                    statusTitle: headerStatusTitle,
+                    status: headerStatus,
+                    recoverStatus: { chat?.retry() },
                     sessionSettings: sessionSettings,
                     sessionControls: sessionControls,
                     controlPlacement: headerControlPlacement)
@@ -561,9 +671,7 @@ struct AgentChatSurfaceView: View {
             .padding(.horizontal, 12)
             .padding(.top, backHeaderTop)
             .onChange(of: isBackHeaderExpanded) { _, expanded in
-                if !expanded {
-                    isHeaderDrawerOpen = false
-                } else if (sessionSettings?.model ?? "").isEmpty {
+                if expanded, (sessionSettings?.model ?? "").isEmpty {
                     Task { await readSessionSettingsFromScreen() }
                 }
             }
@@ -591,13 +699,8 @@ struct AgentChatSurfaceView: View {
                 .ignoresSafeArea(.all, edges: surfaceEdges)
         }
         .ignoresSafeArea(.container, edges: .top)
-        .navigationBarBackButtonHidden(true)
         .interactivePopGestureEnabled(showsBackButton)
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Color.clear, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbar(.visible, for: .navigationBar)
+        .detailHeaderNavigationBar(headerControlPlacement)
         .detailHeaderBarControls(
             headerControlPlacement,
             palette: themePalette,
@@ -615,10 +718,18 @@ struct AgentChatSurfaceView: View {
         ChatFloatingTimelineControlsOverlay(
             controls: floatingControls,
             timeline: activeTimeline,
+            chat: chat,
             showsTimeline: presentation == .timeline,
             isHoldingTopJump: isHoldingTopJump,
             onCollapseHeightChange: { collapseControlHeight = $0 },
+            onArtifactHeightChange: { height in
+                if artifactControlHeight != height { artifactControlHeight = height }
+            },
             collapse: { collapseRequest += 1 },
+            openArtifacts: {
+                composerKeyboardDismissRequest += 1
+                isShowingArtifacts = true
+            },
             jumpPrevious: { previousMessageRequest += 1 },
             jumpTop: { topJumpRequest += 1 },
             jumpTopHoldingChanged: { isHoldingTopJump = $0 },
@@ -659,6 +770,8 @@ struct AgentChatSurfaceView: View {
                 bottomEdge: bottomEdge,
                 collapseControlClearance: collapseControlHeight,
                 jumpControlClearance: AgentDetailHeader.controlSize,
+                artifactControlClearance: artifactControlHeight,
+                entryJumpRequest: entryJumpRequest,
                 trailingReserve: edgeHandleReserve,
                 textSize: ChatTextSettings.size(system: dynamicTypeSize, offset: textSizeOffset),
                 font: chatFont,
@@ -669,7 +782,7 @@ struct AgentChatSurfaceView: View {
             // Check Again's answer may fill the timeline under the held
             // placeholder; it shows when the hold eases to the answer.
             .modifier(HiddenConversation(isHidden: hidesConversation || checkAgain != nil))
-            if presentation != .timeline, presentation != .readFailed {
+            if presentation != .timeline {
                 GeometryReader { proxy in
                     ScrollView {
                         placeholder
@@ -735,14 +848,63 @@ struct AgentChatSurfaceView: View {
         }
     }
 
+    private var actionableCertificateIssueForAgent: ActionableSSHCertificateIssue? {
+        guard !isHostConnected else { return nil }
+        return certProfileStore.actionableIssue(forProfileID: console.certificateProfileID(for: agent.hostID))
+    }
+
+    private var showsFullScreenCertificateUnavailable: Bool {
+        guard actionableCertificateIssueForAgent != nil else { return false }
+        switch presentation {
+        case .awaitingHost, .disconnected, .empty:
+            return true
+        case .unavailable(let reason) where reason.isAwaitingFirstMessage:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func chatCertificateUnavailableView(_ certIssue: ActionableSSHCertificateIssue) -> some View {
+        SSHCertificateUnavailableView(
+            issue: certIssue,
+            controller: certRenewal,
+            hostName: agent.hostName,
+            sourceID: "chat.placeholder.\(agent.hostID.uuidString)",
+            accessibilityID: "chat.renewCertificate",
+            secondaryActions: {
+                Button(action: { showAgentTerminal() }) {
+                    Text(AgentDetailSurface.terminal.showTitle)
+                }
+                .buttonStyle(UnavailableCapsuleStyle(prominence: .secondary))
+            })
+    }
+
     @ViewBuilder
     private var presentationPlaceholder: some View {
         switch presentation {
-        case .timeline, .readFailed:
+        case .timeline:
             EmptyView()
+        case .readFailed:
+            if let failure = chat?.conversation.readFailure, !failure.isLinkFailure {
+                ChatReadFailedView(
+                    explanation: failure.presentation.message, isChecking: checkAgain != nil,
+                    retry: { startCheckAgain() },
+                    showAgentTerminal: { showAgentTerminal() })
+            } else {
+                ChatLocatingView()
+            }
         case .departed(let departure):
-            ContentUnavailableView(
-                departure.title, systemImage: departure.systemImage, description: Text(departure.explanation))
+            ContentUnavailableView {
+                Label(departure.title, systemImage: departure.systemImage)
+            } description: {
+                Text(departure.explanation)
+            } actions: {
+                Button(action: { showAgentTerminal() }) {
+                    Text(AgentDetailSurface.terminal.showTitle)
+                }
+                .buttonStyle(UnavailableCapsuleStyle(prominence: .secondary))
+            }
             .accessibilityIdentifier("chat.departed")
         case .locating:
             ChatLocatingView()
@@ -752,17 +914,36 @@ struct AgentChatSurfaceView: View {
                 retryNow: { startCheckAgain() },
                 showAgentTerminal: { showAgentTerminal() })
         case .awaitingHost:
-            // The banner above says how the connection is going.
-            ContentUnavailableView(
-                "Nothing Saved Yet", systemImage: "tray",
-                description: Text(
-                    "Chat shows this conversation once its Host connects. This device hasn't saved any of it."))
-            .accessibilityIdentifier("chat.awaitingHost")
+            if let certIssue = actionableCertificateIssueForAgent {
+                chatCertificateUnavailableView(certIssue)
+                    .accessibilityIdentifier("chat.awaitingHost")
+            } else {
+                ContentUnavailableView {
+                    Label("Nothing Saved Yet", systemImage: "tray")
+                } description: {
+                    Text("Chat shows this conversation once its Host connects. This device hasn't saved any of it.")
+                } actions: {
+                    Button(action: { showAgentTerminal() }) {
+                        Text(AgentDetailSurface.terminal.showTitle)
+                    }
+                    .buttonStyle(UnavailableCapsuleStyle(prominence: .secondary))
+                }
+                .accessibilityIdentifier("chat.awaitingHost")
+            }
         case .empty:
-            ChatEmptyConversationView()
+            if let certIssue = actionableCertificateIssueForAgent {
+                chatCertificateUnavailableView(certIssue)
+                    .accessibilityIdentifier("chat.empty")
+            } else {
+                ChatEmptyConversationView()
+            }
         case .unavailable(let reason) where reason.isAwaitingFirstMessage:
-            // A new conversation: the Composer starts it.
-            ChatEmptyConversationView(description: reason.explanation)
+            if let certIssue = actionableCertificateIssueForAgent {
+                chatCertificateUnavailableView(certIssue)
+            } else {
+                // A new conversation: the Composer starts it.
+                ChatEmptyConversationView(description: reason.explanation)
+            }
         case .unavailable(let reason):
             ChatUnavailableView(
                 reason: reason, launchNotice: chat?.launchNotice, isChecking: checkAgain != nil,
@@ -776,7 +957,8 @@ struct AgentChatSurfaceView: View {
                     if let place = chat?.ampConnection?.location {
                         ampInstall = .init(place: place, updating: reason == .amp(.update))
                     }
-                })
+                },
+                droidStartupStep: chat?.blocked.droidStartupStep)
             .sheet(item: $extensionFlow) { flow in
                 HeelersExtensionSheet(flow: flow)
             }
@@ -793,9 +975,22 @@ struct AgentChatSurfaceView: View {
                 }
             }
         case .disconnected:
-            ContentUnavailableView(
-                "Not Connected", systemImage: "wifi.slash",
-                description: Text("Chat shows the conversation once this Agent's Host connects."))
+            if let certIssue = actionableCertificateIssueForAgent {
+                chatCertificateUnavailableView(certIssue)
+                    .accessibilityIdentifier("chat.disconnected")
+            } else {
+                ContentUnavailableView {
+                    Label("Not Connected", systemImage: "wifi.slash")
+                } description: {
+                    Text("Chat shows the conversation once this Agent's Host connects.")
+                } actions: {
+                    Button(action: { showAgentTerminal() }) {
+                        Text(AgentDetailSurface.terminal.showTitle)
+                    }
+                    .buttonStyle(UnavailableCapsuleStyle(prominence: .secondary))
+                }
+                .accessibilityIdentifier("chat.disconnected")
+            }
         }
     }
 
@@ -811,6 +1006,14 @@ struct AgentChatSurfaceView: View {
     /// Listing keeps to this detail's core, as everything it does on an address does.
     private var offersCandidates: Bool {
         (chat?.offersCandidates ?? false) && !console.hasLeftCore(session.corePin, on: agent.hostID)
+    }
+
+    private var explainsDroidStartup: Bool {
+        switch presentation {
+        case .unavailable(.droidSessionUnconfirmed): true
+        case .unavailable(.cannotTellSession(.droid)): chat?.blocked.droidStartupStep != nil
+        default: false
+        }
     }
 
     /// Always present, so its measured height drops to zero with the last
@@ -834,7 +1037,7 @@ struct AgentChatSurfaceView: View {
                 }
                 .padding(.horizontal, 12)
             }
-            if let reason = chat?.blocked.droidStartupGuidance, chat?.droidSessionID == nil {
+            if let reason = chat?.blocked.droidStartupGuidance, chat?.droidSessionID == nil, !explainsDroidStartup {
                 Button(action: openTerminal) {
                     Label {
                         Text(verbatim: agent.hostName + " · " + agent.agent.paneID + "\n" + reason)
@@ -849,8 +1052,7 @@ struct AgentChatSurfaceView: View {
                         systemImage: banner.systemImage, text: banner.text,
                         showsProgress: banner.showsProgress, actionTitle: banner.actionTitle,
                         action: banner.action, secondaryActionTitle: banner.secondaryActionTitle,
-                        secondaryAction: banner.secondaryAction, dismiss: banner.dismiss,
-                        retryCountdown: banner.retryCountdown)
+                        secondaryAction: banner.secondaryAction, dismiss: banner.dismiss)
                 }
             }
         }
@@ -872,32 +1074,43 @@ struct AgentChatSurfaceView: View {
         var secondaryActionTitle: String?
         var secondaryAction: (() -> Void)?
         var dismiss: (() -> Void)?
-        var retryCountdown: ChatRetryCountdown?
+    }
+
+    private func certificateRenewalBanner(for issue: ActionableSSHCertificateIssue, id: String) -> Banner {
+        let sourceID = "chat.banner.\(agent.hostID.uuidString)"
+        let isBusy = certRenewal.isRenewing && certRenewal.renewingSourceID == sourceID
+        return Banner(
+            id: id,
+            systemImage: "key.fill",
+            text: certRenewal.errorMessage ?? issue.headline,
+            showsProgress: isBusy,
+            actionTitle: issue.buttonTitle(isBusy: isBusy),
+            action: { certRenewal.startRenewal(for: issue.profile, sourceID: sourceID) })
+    }
+
+    private var statusLines: [ChatBannerLine] {
+        ChatBannerLine.lines(
+            hostStatus: console.hostStatuses[agent.hostID], conversation: chat?.conversation,
+            hasPendingEchoes: !pendingEchoes.isEmpty || !(chat?.shellCommands.isEmpty ?? true),
+            launchNotice: chat?.visibleLaunchNotice,
+            departure: chatDeparture
+        )
     }
 
     private var bannerContent: [Banner] {
-        let checking = isCheckingAntigravityConversation
-        let lines = ChatBannerLine.lines(
-            hostStatus: console.hostStatuses[agent.hostID], conversation: chat?.conversation,
-            hasPendingEchoes: !pendingEchoes.isEmpty, launchNotice: chat?.visibleLaunchNotice,
-            departure: console.chatDeparture(of: agent.id)
-        ).filter { line in
-            guard checking, case .unavailable(.noSession, _) = line else { return true }
-            return false
-        }
-        var banners = lines.map { line in
+        let certIssue = actionableCertificateIssueForAgent
+        let suppressesNotConnectedBanner = showsFullScreenCertificateUnavailable
+        var emittedCertificateBanner = false
+        var banners: [Banner] = statusLines.compactMap { line in
             var banner = Banner(
                 id: line.id, systemImage: line.systemImage, text: line.text, showsProgress: line.showsProgress)
             switch line {
-            case .connecting, .notConnected:
-                break
-            case .readFailure:
-                banner.actionTitle = String(localized: "Retry")
-                banner.action = { chat?.retry() }
-            case .readTimedOut:
-                banner.actionTitle = String(localized: "Retry Now")
-                banner.action = { chat?.retry() }
-                banner.retryCountdown = ChatRetryCountdown(nextAttempt: chat?.timeoutRetry?.nextAttempt)
+            case .notConnected:
+                guard let certIssue, !suppressesNotConnectedBanner else { return nil }
+                emittedCertificateBanner = true
+                return certificateRenewalBanner(for: certIssue, id: line.id)
+            case .readFailure, .readTimedOut:
+                return nil
             case .unavailable(let reason, _):
                 if offersCandidates {
                     banner.actionTitle = ChatCandidatePickerView.title
@@ -927,6 +1140,11 @@ struct AgentChatSurfaceView: View {
                 }
             }
             return banner
+        }
+        // Saved Chats stay on `.timeline` even while the Host is `.connecting` or `.reconnecting`,
+        // where `ChatBannerLine.lines` emits no `.notConnected` line.
+        if let certIssue, !emittedCertificateBanner, !suppressesNotConnectedBanner, presentation == .timeline {
+            banners.insert(certificateRenewalBanner(for: certIssue, id: "cert-offline"), at: 0)
         }
         if chat?.ampConnection?.isReadOnly == true, chat?.displayedAmpBinding != nil {
             banners.append(Banner(id: "rex-amp-read-only", systemImage: "eye", text: AmpChatProblem.readOnly.explanation,
@@ -971,13 +1189,11 @@ struct AgentChatSurfaceView: View {
     }
 
     private var livePresentation: ChatSurfacePresentation {
-        if chat == nil, isHostConnected, isCheckedAntigravity, console.awaitsAntigravityCheck(agent.id) {
-            return .locating
-        }
-        return ChatSurfacePresentation(
-            conversation: chat?.conversation, hasPendingEchoes: !pendingEchoes.isEmpty,
+        ChatSurfacePresentation(
+            conversation: chat?.conversation,
+            hasPendingEchoes: !pendingEchoes.isEmpty || !(chat?.shellCommands.isEmpty ?? true),
             isHostConnected: isHostConnected, checkingLaunch: chat?.isCheckingLaunch ?? false,
-            departure: console.chatDeparture(of: agent.id))
+            departure: chatDeparture)
     }
 
     private func startCheckAgain() {
@@ -1046,7 +1262,7 @@ struct AgentChatSurfaceView: View {
         var history: BlockedHistory
         /// Output expanded rows read again.
         var outputs: ChatToolOutputs
-        /// What decides whether a turn runs or folds.
+        var shellCommands: ChatShellCommandHistory
         var signals: ChatTurnSignals
         var isReady: Bool
     }
@@ -1057,16 +1273,13 @@ struct AgentChatSurfaceView: View {
         guard let chat else {
             return TimelineFeed(
                 generation: 0, revision: 0, older: .reachedStart, pending: [], history: BlockedHistory(),
-                outputs: ChatToolOutputs(), signals: ChatTurnSignals(), isReady: false)
+                outputs: ChatToolOutputs(), shellCommands: ChatShellCommandHistory(),
+                signals: ChatTurnSignals(), isReady: false)
         }
         let conversation = chat.conversation
         let pending = pendingEchoes
-        var isReady = !conversation.transcript.entries.isEmpty || !pending.isEmpty
+        var isReady = !conversation.transcript.entries.isEmpty || !pending.isEmpty || !chat.shellCommands.isEmpty
         if case .locating = conversation.phase {} else { isReady = true }
-        // Work that has shown no sign of itself for hours keeps no turn open.
-        // Use the Host's underlying foreground activity so a completed or
-        // earlier interrupted turn does not sprout a foreground Working timer
-        // while Background Work promotes the Console row.
         let signals = ChatTurnSignals(
             activity: ChatAgentActivity(chat.agent.status),
             isBackgroundWorkRunning: chat.isBackgroundWorkRunningForTurns,
@@ -1076,6 +1289,7 @@ struct AgentChatSurfaceView: View {
         return TimelineFeed(
             generation: chat.conversationGeneration, revision: conversation.revision,
             older: conversation.older, pending: pending, history: chat.blocked.history, outputs: chat.outputs,
+            shellCommands: chat.shellCommands,
             signals: signals, isReady: isReady)
     }
 
@@ -1138,16 +1352,12 @@ struct AgentChatSurfaceView: View {
 
     /// What every Skills entry here reads: nil hides them, the `/` menu's included.
     private var skills: SkillsPaneStore? {
-        !isCheckedAntigravity && console.capabilities(for: agent.hostID).readsProjects ? skillsStore : nil
+        console.capabilities(for: agent.hostID).readsProjects ? skillsStore : nil
     }
 
     /// The `/` menu: the Host's skills once loaded, plus `/compact`.
     private var commands: [ChatCommand] {
         let agentIsIdle = ChatAgentActivity(agent.agent.status) == .idle
-        guard !isCheckedAntigravity else {
-            return offersConversationSwitch
-                ? [ChatCommandMenu.conversationSwitch(agentIsIdle: agentIsIdle, program: program)] : []
-        }
         return ChatCommandMenu.commands(
             skills: skills?.skills ?? [],
             agentIsIdle: agentIsIdle,
@@ -1171,17 +1381,66 @@ struct AgentChatSurfaceView: View {
     }
 
     private var sendPolicy: ComposerDeliveryPolicy {
-        var policy = ComposerDeliveryPolicy.chat(
-            rules: sendRules, activity: agentActivity, readScreen: readAgentScreen, droidTarget: chat?.droidScreen.droidTarget,
-            displayedDroidTarget: { [chat] in chat?.displayedDroidTarget }, confirmSession: confirmSession,
-            heldSession: heldSession, sendConcern: sendConcern, willReadScreen: registerSends,
-            conversation: conversationStamp)
-        policy.sessionWrite = chat?.composerWriteCheck(for: composer)
-        if let chat, chat.tracksConversationDraft, !program.pinsComposerToSession {
-            policy.shownDraftOwner = { chat.composerSessionID }
+        if composer.isCommandMode, supportsCommandMode {
+            return commandSendPolicy
         }
-        if isCheckedAntigravity {
-            policy.restrictAntigravityToMessages()
+        return chatSendPolicy
+    }
+
+    @MainActor
+    private final class SettledScreenBox {
+        var screen: ANSIScreen?
+    }
+
+    private var chatSendPolicy: ComposerDeliveryPolicy {
+        let settledBox = SettledScreenBox()
+        let rawReadScreen = readRawAgentScreen
+        let readScreenForChat: @MainActor () async throws -> ANSIScreen = {
+            if let screen = settledBox.screen {
+                settledBox.screen = nil
+                return screen
+            }
+            return try await rawReadScreen()
+        }
+        let chatStore = chat
+        let composerStore = composer
+        let identityCache = chatStore?.identityCache
+        let baseDroidTarget = chatStore?.droidScreen.droidTarget
+        let cachedDroidTarget: (@Sendable () async throws -> DroidDialogTarget?)?
+        if let baseDroidTarget {
+            cachedDroidTarget = { @Sendable in
+                try await ProcessIdentityCache.withCache(identityCache) {
+                    try await baseDroidTarget()
+                }
+            }
+        } else {
+            cachedDroidTarget = nil
+        }
+        var policy = ComposerDeliveryPolicy.chat(
+            rules: sendRules,
+            activity: agentActivity,
+            readScreen: readScreenForChat,
+            droidTarget: cachedDroidTarget,
+            displayedDroidTarget: { [chatStore] in chatStore?.displayedDroidTarget },
+            confirmSession: confirmSession,
+            heldSession: heldSession,
+            sendConcern: sendConcern,
+            willReadScreen: registerSends,
+            conversation: conversationStamp,
+            parallelPreflight: true,
+            onScreenConfirmed: { [chatStore] screen in chatStore?.inputBoxWasRead(screen) },
+            isAlreadyConfirmed: { [chatStore, composerStore] in
+                guard let id = ComposerDeliveryVerificationContext.messageID else { return false }
+                return composerStore.isMessageConfirmed(id) || chatStore?.isSendRecorded(id) == true
+            },
+            confirmNotDeliveredDelay: DeliveryCheck.confirmNotDeliveredDelay,
+            pressKeys: { [chatStore] keys, stillShows in
+                guard let chatStore else { throw TransportError.cancelled }
+                try await chatStore.screenIO.type(.keys(keys), whileShowing: stillShows)
+            })
+        policy.sessionWrite = chatStore?.composerWriteCheck(for: composer)
+        if let chatStore, chatStore.tracksConversationDraft, !program.pinsComposerToSession {
+            policy.shownDraftOwner = { chatStore.composerSessionID }
         }
         if offersConversationSwitch {
             let switchRules = sendRules
@@ -1194,11 +1453,13 @@ struct AgentChatSurfaceView: View {
             }
         }
         if program == .amp {
-            let connection = chat?.ampConnection
-            let displayed = chat?.displayedAmpBinding
+            let connection = chatStore?.ampConnection
+            let displayed = chatStore?.displayedAmpBinding
             policy.submitChat = { id, text in
                 guard let connection else { return .refused(.inputNotReady(AmpChatProblem.changed.explanation)) }
-                return await connection.send(id: id, text: text, target: displayed)
+                return await ProcessIdentityCache.withCache(identityCache) {
+                    await connection.send(id: id, text: text, target: displayed, preflightVerified: true)
+                }
             }
             policy.verify = nil
             let hasFiles = !composer.imageAttachments.isEmpty
@@ -1206,9 +1467,21 @@ struct AgentChatSurfaceView: View {
                 hasFiles ? .inputNotReady(String(localized: "Send attachments from the Amp terminal.")) : nil
             }
         }
-        // A status-line switch types into the same input line.
+        return wrapSendPolicy(policy, settledBox: settledBox)
+    }
+
+    private var commandSendPolicy: ComposerDeliveryPolicy {
+        let settledBox = SettledScreenBox()
+        return wrapSendPolicy(shellCommandPolicy(settledBox: settledBox), settledBox: settledBox)
+    }
+
+    private func wrapSendPolicy(
+        _ policy: ComposerDeliveryPolicy,
+        settledBox: SettledScreenBox? = nil
+    ) -> ComposerDeliveryPolicy {
+        var policy = policy
         let isSwitching = { isSwitchingSetting }
-        let settle = settleUnansweredSwitch
+        let settle = settleUnansweredSwitch(savingEmptyScreenInto: settledBox)
         let session = session
         let isClaude = program == .claude
         let isSwitchingConversation = { session.settingOverrides.isSwitchingConversation }
@@ -1225,12 +1498,132 @@ struct AgentChatSurfaceView: View {
                             localized: "The Agent is switching a setting. Try again in a moment.",
                             comment: "Chat status when input is refused because the Agent is switching a setting."))
             }
-            // Stop's follow-through types there too (agy's `/tasks`).
             if let hold = session.heldSend() { return hold }
             if let reason = await settle() { return .inputNotReady(reason) }
             return nil
         }
         return policy
+    }
+
+    private func shellCommandPolicy(settledBox: SettledScreenBox) -> ComposerDeliveryPolicy {
+        let program = program
+        let activity = agentActivity
+        let rawReadScreen = readRawAgentScreen
+        let readScreen: @MainActor () async throws -> ANSIScreen = {
+            if let screen = settledBox.screen {
+                settledBox.screen = nil
+                return screen
+            }
+            return try await rawReadScreen()
+        }
+        let readFreshScreen = readAgentScreen
+        let confirmSession = confirmSession
+        let heldSession = heldSession
+        let sendConcern = sendConcern
+        let willReadScreen = registerSends
+        let isCheckedAgy = isCheckedAntigravity
+        let chatStore = chat
+        let writeCheck = chatStore?.composerWriteCheck(for: composer)
+        let verifying = writeCheck.map { ComposerWriteVerification(session: $0, droid: nil) }
+        let fallbackIO = chatStore?.screenIO ?? .unavailable
+        let io = console.shellCommandScreenIO(
+            for: agent, fallback: fallbackIO, keepingTo: session.corePin, verifying: verifying)
+        let conversation = conversationStamp
+        let baseline = ShellCommandBaseline()
+        let runPreflight: @MainActor (String) async -> ComposerRefusal? = { text in
+            if activity() == .blocked { return .agentBlocked }
+            if isCheckedAgy, writeCheck == nil {
+                return .inputNotReady(AgentChatStore.rexReadOnlyConversation)
+            }
+            if let reason = heldSession?() { return .inputNotReady(reason) }
+            willReadScreen()
+            let screen: ANSIScreen
+            if let confirmSession {
+                let (sessionReason, screenResult) = await SSHOperationContext.withInteractive {
+                    () async -> (String?, Result<ANSIScreen, any Error>) in
+                    async let sessionTask = confirmSession()
+                    async let screenTask = Self.readScreenResult(readScreen)
+                    if let reason = await sessionTask {
+                        return (reason, .failure(CancellationError()))
+                    }
+                    return (nil, await screenTask)
+                }
+                if let reason = sessionReason { return .inputNotReady(reason) }
+                switch screenResult {
+                case .success(let value): screen = value
+                case .failure(let error):
+                    if let error = error as? TransportError {
+                        return .inputNotReady(
+                            String(localized: "Heeler couldn't check the Agent's input box. \(error.presentation.explanation)"))
+                    }
+                    return .inputNotReady(String(localized: "Heeler couldn't check the Agent's input box."))
+                }
+            } else {
+                let screenResult = await SSHOperationContext.withInteractive {
+                    await Self.readScreenResult(readScreen)
+                }
+                switch screenResult {
+                case .success(let value): screen = value
+                case .failure(let error):
+                    if let error = error as? TransportError {
+                        return .inputNotReady(
+                            String(localized: "Heeler couldn't check the Agent's input box. \(error.presentation.explanation)"))
+                    }
+                    return .inputNotReady(String(localized: "Heeler couldn't check the Agent's input box."))
+                }
+            }
+            chatStore?.inputBoxWasRead(screen)
+            if program == .agy {
+                baseline.count = AgyScreen(screen).trailingShellCommands.count
+            }
+            switch PreSendGate.check(screen, program: program, activity: activity()) {
+            case .send:
+                let outgoing = "!\(ChatShellCommandSender.outgoingText(text))"
+                return sendConcern(outgoing, screen).map { .inputNotReady($0) }
+            case .holdBlocked:
+                return .agentBlocked
+            case .hold(let state):
+                return .inputNotReady(state.holdReason(for: program))
+            }
+        }
+        var policy = ComposerDeliveryPolicy(
+            route: .chat,
+            insertsIntoAttachWhenBlocked: false,
+            outgoingText: { ChatShellCommandSender.outgoingText($0) },
+            validate: { ChatShellCommandSender.validate($0) },
+            preflight: runPreflight,
+            verify: nil)
+        policy.conversation = conversation
+        policy.sessionWrite = writeCheck
+        if let chatStore, chatStore.tracksConversationDraft, !program.pinsComposerToSession {
+            policy.shownDraftOwner = { chatStore.composerSessionID }
+        }
+        policy.submitChat = { _, command in
+            let isQueued = activity() == .working
+            let outcome = await SSHOperationContext.withInteractive {
+                await ChatShellCommandSender.send(command, program: program, io: io, activity: activity)
+            }
+            if outcome == .submitted, program == .agy, let chatStore {
+                let clean = ChatShellCommandSender.outgoingText(command)
+                let recordID = chatStore.recordSentShellCommand(clean, isQueued: isQueued)
+                followRequest += 1
+                chatStore.pollShellCommandOutput(
+                    id: recordID, baselineCount: baseline.count, readScreen: readFreshScreen, activity: activity)
+            }
+            return outcome
+        }
+        return policy
+    }
+
+    @MainActor
+    private static func readScreenResult(
+        _ readScreen: @MainActor () async throws -> ANSIScreen
+    ) async -> Result<ANSIScreen, any Error> {
+        do {
+            return .success(try await readScreen())
+        } catch {
+            return .failure(error)
+        }
     }
 
     /// Which conversation Chat follows, noted with a refusal.
@@ -1285,18 +1678,27 @@ struct AgentChatSurfaceView: View {
         }
     }
 
-    /// The Agent's screen through `agent.read`, for a send and for Stop.
-    private var readAgentScreen: @MainActor () async throws -> ANSIScreen {
+    private var readRawAgentScreen: @MainActor () async throws -> ANSIScreen {
         let paneID = agent.agent.paneID
         let hostID = agent.hostID
-        let chat = chat
         let corePin = session.corePin
         return { [console] in
-            let screen = try await console.readAgentScreen(paneID, on: hostID, keepingTo: corePin)
-            // A steer shown as returned may since have left the box.
+            try await console.readAgentScreen(paneID, on: hostID, keepingTo: corePin)
+        }
+    }
+
+    private var readAgentScreen: @MainActor () async throws -> ANSIScreen {
+        let raw = readRawAgentScreen
+        let chat = chat
+        return {
+            let screen = try await raw()
             chat?.inputBoxWasRead(screen)
             return screen
         }
+    }
+
+    private var liveAgent: ConsoleAgent {
+        console.agents.first { $0.id == agent.id } ?? agent
     }
 
     private var isSessionControlsEnabled: Bool {
@@ -1305,10 +1707,32 @@ struct AgentChatSurfaceView: View {
             && !isSwitchingSetting && !isComposerSending && !session.agentKeys.isRunningQueuedWork
     }
 
+    private var isModelControlsEnabled: Bool {
+        chat != nil
+            && chatDeparture == nil
+            && showsChatInput
+            && !console.isSavedChat(agent.id)
+            && console.isHostReadyForInput(agent.hostID)
+            && !session.settingOverrides.isSwitchingConversation
+    }
+
+    private var hasQueuedModelOrEffort: Bool {
+        session.settingOverrides.hasPendingModelOrEffort && !isSwitchingSetting
+    }
+
     private var headerChromeKey: HeaderChromeKey {
         let palette = themePalette
+        let settings = sessionSettings
+        let controls = sessionControls
+        let modelChoices = (controls?.modelChoices ?? []).map {
+            HeaderModelChoiceKey(id: $0.id, title: $0.title)
+        }
+        let effortChoices = controls?.effortChoices ?? []
+        let selectedModelID = controls.flatMap { controls in
+            controls.modelChoices.first { controls.modelMatches(settings?.model, $0.id) }?.id
+        } ?? ""
         return HeaderChromeKey(
-            agent: agent,
+            title: AgentDetailHeaderTitle(agent, sessionID: chatSessionID),
             program: program,
             paletteBackground: palette.background,
             paletteForeground: palette.foreground,
@@ -1319,14 +1743,14 @@ struct AgentChatSurfaceView: View {
             usesVerticalToolbar: usesVerticalToolbar,
             headerSharesBar: headerSharesBar,
             backHeaderTop: backHeaderTop,
-            statusTitle: headerStatusTitle,
-            sessionID: chatSessionID,
-            sessionSettings: sessionSettings,
-            isSessionControlsEnabled: isSessionControlsEnabled,
-            switchingSettingRaw: switchingSetting?.rawValue,
-            allowsBypassPermissions: session.settingOverrides.allowsBypassPermissions,
-            agyModelsCount: agyModels.count,
-            codexChoicesCount: codexModelCatalog.choices.count,
+            status: headerStatus,
+            headerModel: settings?.model,
+            headerEffort: settings?.effort,
+            hasQueuedModelOrEffort: controls?.hasQueuedModelOrEffort ?? false,
+            isModelControlsEnabled: controls?.isModelControlsEnabled ?? false,
+            modelChoices: modelChoices,
+            effortChoices: effortChoices,
+            selectedModelID: selectedModelID,
             hasWorkspaceDrawer: workspaceDrawer != nil,
             hasChanges: showChanges != nil,
             hasFiles: showFiles != nil,
@@ -1335,6 +1759,10 @@ struct AgentChatSurfaceView: View {
             offersHandOff: console.offersHandOff(for: agent),
             capabilities: console.capabilities(for: agent.hostID),
             isSavedChat: console.isSavedChat(agent.id),
+            agentWorkspaceID: agent.agent.workspaceID,
+            agentTabID: agent.agent.tabID,
+            agentPaneID: agent.agent.paneID,
+            agentTabLabel: agent.tabLabel,
             isConfirmingClose: isConfirmingClose,
             closeRequest: closeRequest)
     }
@@ -1366,7 +1794,8 @@ struct AgentChatSurfaceView: View {
             keyboardPresentation: composerKeyboardPresentation,
             focusRequest: chat?.blocked.composerFocusRequest ?? 0,
             keyboardDismissRequest: composerKeyboardDismissRequest,
-            keyboardIsLeaving: keyboardIsLeaving)
+            keyboardIsLeaving: keyboardIsLeaving,
+            supportsCommandMode: supportsCommandMode)
     }
 
     private var composerStatus: AgentStatus {
@@ -1408,7 +1837,8 @@ struct AgentChatSurfaceView: View {
             skills: nil,
             keyboardPresentation: $composerKeyboardPresentation,
             prepareKeyboardPresentation: prepareComposerKeyboardPresentation,
-            sendPolicy: sendPolicy,
+            sendPolicy: chatSendPolicy,
+            commandSendPolicy: supportsCommandMode ? { commandSendPolicy } : nil,
             commandMenu: commands,
             openAgentTerminal: { showAgentTerminal() },
             inputReplacement: blockedCard,
@@ -1417,7 +1847,8 @@ struct AgentChatSurfaceView: View {
             collapsesWithoutKeyboard: true,
             keyboardIsLeaving: keyboardIsLeaving,
             floatsOverConversation: true,
-            interrupt: stopInterrupt)
+            interrupt: stopInterrupt,
+            supportsCommandMode: supportsCommandMode)
         .frame(maxWidth: ChatTimelineMetrics.maximumContentWidth)
         .frame(maxWidth: .infinity)
     }
@@ -1452,12 +1883,15 @@ struct AgentChatSurfaceView: View {
         }
     }
 
-    /// One confirmed snapshot for the title's model and the Composer's mode.
-    private var sessionSettings: AgentSessionSettings? {
+    private var agyModelChoices: [AgyModelCatalog.Choice] {
+        agyModels.isEmpty ? AgyModelCatalog.defaultChoices : agyModels
+    }
+
+    private var confirmedSessionSettings: AgentSessionSettings? {
         guard chat != nil else { return nil }
         var model = override(.model) ?? chat?.conversation.transcript.model ?? welcomeModel
         if program == .agy, let raw = model,
-            let choice = agyModels.first(where: { $0.id.caseInsensitiveCompare(raw) == .orderedSame })
+            let choice = agyModelChoices.first(where: { $0.id.caseInsensitiveCompare(raw) == .orderedSame })
         {
             model = choice.title
         } else if program == .codex, let raw = model {
@@ -1477,6 +1911,26 @@ struct AgentChatSurfaceView: View {
         return AgentSessionSettings(model: model, permissionMode: permissionMode, effort: effort)
     }
 
+    private var sessionSettings: AgentSessionSettings? {
+        guard let confirmed = confirmedSessionSettings else { return nil }
+        let overrides = session.settingOverrides
+        let model = overrides.targetModel.map(displayTitle(forModelChoiceID:)) ?? confirmed.model
+        let allowedEfforts = effortChoices(forModel: model, fallbackEffort: confirmed.effort)
+        let effort: String?
+        if allowedEfforts.isEmpty {
+            effort = nil
+        } else if let targeted = overrides.targetEffort, allowedEfforts.contains(targeted) {
+            effort = targeted
+        } else if let confirmedEffort = confirmed.effort, !confirmedEffort.isEmpty,
+            allowedEfforts.contains(confirmedEffort)
+        {
+            effort = confirmedEffort
+        } else {
+            effort = nil
+        }
+        return AgentSessionSettings(model: model, permissionMode: confirmed.permissionMode, effort: effort)
+    }
+
     private func override(_ setting: AgentSettingOverrides.Setting) -> String? {
         session.settingOverrides.value(setting, over: recordedSettings)
     }
@@ -1485,133 +1939,526 @@ struct AgentChatSurfaceView: View {
         session.settingOverrides.set(setting, value, over: recordedSettings)
     }
 
-    /// The transcript's mode, model and effort, which the overrides stand over.
     private var recordedSettings: [String?] {
         let transcript = chat?.conversation.transcript
         return [transcript?.permissionMode, transcript?.model, transcript?.effort]
     }
 
-    /// Session settings switched from Chat's header or status line.
+    private func modelChoiceMatches(_ model: String?, choiceID: String) -> Bool {
+        switch program {
+        case .claude:
+            AgentSessionSettings.model(model, is: choiceID)
+        case .agy:
+            agyModelChoices.first(where: { $0.id == choiceID })?.matches(model: model) == true
+        case .codex:
+            codexModelCatalog.selectedChoiceID(for: model) == choiceID
+        default:
+            false
+        }
+    }
+
+    private func displayTitle(forModelChoiceID id: String) -> String {
+        switch program {
+        case .claude:
+            AgentSessionSettings.modelTitle(id)
+        case .agy:
+            agyModelChoices.first(where: { $0.id == id })?.title ?? id
+        case .codex:
+            codexModelCatalog.displayTitle(for: id)
+        default:
+            id
+        }
+    }
+
+    private func effortChoices(forModel model: String?, fallbackEffort: String? = nil) -> [String] {
+        switch program {
+        case .claude:
+            return AgentSessionSettings.effortChoices
+        case .agy:
+            let choices = agyModelChoices
+            if let matched = choices.first(where: { $0.matches(model: model) }) {
+                return matched.efforts
+            }
+            if let effort = fallbackEffort ?? confirmedSessionSettings?.effort, !effort.isEmpty {
+                return AgyModelCatalog.effortOrder
+            }
+            return []
+        case .codex:
+            return codexModelCatalog.effortChoices(for: model)
+        default:
+            return []
+        }
+    }
+
     private var sessionControls: AgentSessionControls? {
-        let status = agent.agent.status
-        let isEnabled = (status == .idle || status == .done)
-            && !isSwitchingSetting && !isComposerSending && !session.agentKeys.isRunningQueuedWork
+        let isEnabled = isSessionControlsEnabled
+        let modelControlsEnabled = isModelControlsEnabled
+        let hasQueued = hasQueuedModelOrEffort
         switch program {
         case .claude:
             return AgentSessionControls(
                 isEnabled: isEnabled,
+                isModelControlsEnabled: modelControlsEnabled,
+                hasQueuedModelOrEffort: hasQueued,
                 isSwitchingPermissionMode: switchingSetting == .permissionMode,
                 allowsBypassPermissions: session.settingOverrides.allowsBypassPermissions,
                 setPermissionMode: { target in switchSetting(.permissionMode) { await switchPermissionMode(to: target) } },
-                setModel: { id in
-                    switchSetting(.model) {
-                        if let model = await typeCommand("/model \(id)", done: "Set model to", kept: "Kept model as") {
-                            setOverride(.model, model)
-                        }
-                    }
-                },
-                setEffort: { level in
-                    switchSetting(.effort) {
-                        if await typeCommand("/effort \(level)", done: "Set effort level to", kept: "Kept effort level as") != nil {
-                            setOverride(.effort, level)
-                        }
-                    }
-                })
+                setModel: { id in enqueueModel(id) },
+                setEffort: { level in enqueueEffort(level) })
         case .agy:
             if isCheckedAntigravity, chat == nil || console.isSavedChat(agent.id) { return nil }
-            let choices = agyModels.isEmpty ? AgyModelCatalog.defaultChoices : agyModels
+            let choices = agyModelChoices
             guard !choices.isEmpty else { return nil }
             let current = sessionSettings
-            let matched = choices.first { $0.matches(model: current?.model) }
-            let efforts: [String]
-            if let matched {
-                efforts = matched.efforts
-            } else if let effort = current?.effort, !effort.isEmpty {
-                efforts = AgyModelCatalog.effortOrder
-            } else {
-                efforts = []
-            }
+            let efforts = effortChoices(forModel: current?.model)
             return AgentSessionControls(
                 isEnabled: isEnabled,
+                isModelControlsEnabled: modelControlsEnabled,
+                hasQueuedModelOrEffort: hasQueued,
                 modelChoices: choices.map { (id: $0.id, title: $0.title) },
                 effortChoices: efforts,
                 modelMatches: { model, choiceID in
                     choices.first(where: { $0.id == choiceID })?.matches(model: model) == true
                 },
                 setPermissionMode: nil,
-                setModel: { id in
-                    let preferredEffort = sessionSettings?.effort
-                    let slug = choices.first(where: { $0.id == id })?.slug(preferringEffort: preferredEffort) ?? id
-                    switchSetting(.model) {
-                        if let confirmed = await typeAgyCommand("/model \(slug)", kind: .model) {
-                            let resolved = AgyModelCatalog.resolveDisplayLabel(confirmed.label, in: choices)
-                            setOverride(.model, confirmed.footer?.model ?? resolved.model)
-                            setOverride(.effort, (confirmed.footer != nil ? confirmed.footer?.effort : resolved.effort) ?? "")
-                        }
-                    }
-                },
-                setEffort: { level in
-                    switchSetting(.effort) {
-                        if let confirmed = await typeAgyCommand("/effort \(level)", kind: .effort) {
-                            if let footer = confirmed.footer {
-                                setOverride(.model, footer.model)
-                                setOverride(.effort, footer.effort ?? "")
-                            } else {
-                                setOverride(.effort, confirmed.label.lowercased())
-                            }
-                        }
-                    }
-                })
+                setModel: { id in enqueueModel(id) },
+                setEffort: { level in enqueueEffort(level) })
         case .codex:
             let catalog = codexModelCatalog
             let activeModel = sessionSettings?.model
             return AgentSessionControls(
                 isEnabled: isEnabled,
+                isModelControlsEnabled: modelControlsEnabled,
+                hasQueuedModelOrEffort: hasQueued,
                 modelChoices: catalog.choices.map { (id: $0.id, title: $0.title) },
                 effortChoices: catalog.effortChoices(for: activeModel),
                 modelMatches: { model, choiceID in
                     catalog.selectedChoiceID(for: model) == choiceID
                 },
                 setPermissionMode: nil,
-                setModel: { id in
-                    switchSetting(.model) {
-                        if let confirmed = await typeCodexSettingCommand("/model \(id)") {
-                            setOverride(.model, confirmed.model)
-                            setOverride(.effort, confirmed.effort ?? "")
-                        }
-                    }
-                },
-                setEffort: { level in
-                    switchSetting(.effort) {
-                        if let confirmed = await typeCodexSettingCommand("/model --reasoning=\(level)") {
-                            setOverride(.model, confirmed.model)
-                            setOverride(.effort, confirmed.effort ?? "")
-                        }
-                    }
-                })
+                setModel: { id in enqueueModel(id) },
+                setEffort: { level in enqueueEffort(level) })
         default:
             return nil
         }
     }
 
-    /// A Composer Send between its first check and its last key, which a
-    /// switch would type into.
+    private func enqueueModel(_ id: String) {
+        guard isModelControlsEnabled, !id.isEmpty else { return }
+        let overrides = session.settingOverrides
+        let confirmed = confirmedSessionSettings
+        if let inFlight = overrides.inFlightModel {
+            if inFlight.caseInsensitiveCompare(id) == .orderedSame {
+                overrides.pendingModel = nil
+            } else {
+                overrides.pendingModel = id
+            }
+        } else if modelChoiceMatches(confirmed?.model, choiceID: id) {
+            overrides.pendingModel = nil
+        } else {
+            overrides.pendingModel = id
+        }
+
+        let effectiveModel = overrides.targetModel.map(displayTitle(forModelChoiceID:)) ?? confirmed?.model
+        let allowedEfforts = effortChoices(forModel: effectiveModel, fallbackEffort: confirmed?.effort)
+        if allowedEfforts.isEmpty {
+            overrides.pendingEffort = nil
+        } else if let pendingEffort = overrides.pendingEffort {
+            if !allowedEfforts.contains(pendingEffort) {
+                overrides.pendingEffort = nil
+            } else if overrides.pendingModel == nil, overrides.inFlightModel == nil, overrides.inFlightEffort == nil,
+                confirmed?.effort?.caseInsensitiveCompare(pendingEffort) == .orderedSame
+            {
+                overrides.pendingEffort = nil
+            }
+        }
+
+        schedulePendingSettingsFlush()
+    }
+
+    private func enqueueEffort(_ level: String) {
+        guard isModelControlsEnabled, !level.isEmpty else { return }
+        let overrides = session.settingOverrides
+        let confirmed = confirmedSessionSettings
+        let effectiveModel = overrides.targetModel.map(displayTitle(forModelChoiceID:)) ?? confirmed?.model
+        let allowedEfforts = effortChoices(forModel: effectiveModel, fallbackEffort: confirmed?.effort)
+        guard allowedEfforts.contains(level) else { return }
+
+        if let inFlightEffort = overrides.inFlightEffort {
+            if inFlightEffort.caseInsensitiveCompare(level) == .orderedSame {
+                overrides.pendingEffort = nil
+            } else {
+                overrides.pendingEffort = level
+            }
+        } else if overrides.pendingModel != nil || overrides.inFlightModel != nil {
+            overrides.pendingEffort = level
+        } else if confirmed?.effort?.caseInsensitiveCompare(level) == .orderedSame {
+            overrides.pendingEffort = nil
+        } else {
+            overrides.pendingEffort = level
+        }
+
+        schedulePendingSettingsFlush()
+    }
+
+    private var canFlushPendingModelOrEffortNow: Bool {
+        isOnStage()
+            && chat != nil
+            && chatDeparture == nil
+            && console.isHostReadyForInput(agent.hostID)
+            && !session.settingOverrides.isSwitchingConversation
+            && !isSwitchingSetting
+            && !isComposerSending
+            && !session.agentKeys.isRunningQueuedWork
+            && agentActivity() == .idle
+    }
+
+    private enum PendingSettingsReadiness {
+        case ready
+        case waiting
+        case discard
+        case done
+    }
+
+    private func evaluatePendingSettingsReadiness(generation: Int?) -> PendingSettingsReadiness {
+        let overrides = session.settingOverrides
+        guard overrides.hasPendingModelOrEffort else { return .done }
+        guard isOnStage(),
+            let chat,
+            chat.conversationGeneration == generation,
+            chatDeparture == nil,
+            isHostConnected
+        else { return .discard }
+        guard console.isHostReadyForInput(agent.hostID),
+            !overrides.isSwitchingConversation,
+            !isSwitchingSetting,
+            !isComposerSending,
+            !session.agentKeys.isRunningQueuedWork,
+            agentActivity() == .idle
+        else { return .waiting }
+        return .ready
+    }
+
+    private func waitForPendingSettingsReadiness(generation: Int?) async -> PendingSettingsReadiness {
+        while !Task.isCancelled {
+            let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let state = withObservationTracking {
+                evaluatePendingSettingsReadiness(generation: generation)
+            } onChange: {
+                continuation.yield()
+                continuation.finish()
+            }
+            if state != .waiting {
+                continuation.finish()
+                return state
+            }
+            await withTaskCancellationHandler {
+                for await _ in stream {
+                    break
+                }
+            } onCancel: {
+                continuation.finish()
+            }
+            await Task.yield()
+        }
+        return .done
+    }
+
+    private func cancelPendingSettingsWatcher() {
+        pendingSettingsWatcher?.cancel()
+        pendingSettingsWatcher = nil
+        pendingSettingsWatcherID = nil
+    }
+
+    private func startPendingSettingsWatcher() {
+        guard session.settingOverrides.hasPendingModelOrEffort, pendingSettingsWatcher == nil else { return }
+        let startGeneration = chat?.conversationGeneration
+        let watcherID = UUID()
+        let overrides = session.settingOverrides
+        pendingSettingsWatcherID = watcherID
+        pendingSettingsWatcher = Task { @MainActor in
+            defer {
+                if pendingSettingsWatcherID == watcherID {
+                    pendingSettingsWatcher = nil
+                    pendingSettingsWatcherID = nil
+                }
+            }
+            let state = await waitForPendingSettingsReadiness(generation: startGeneration)
+            guard !Task.isCancelled else { return }
+            switch state {
+            case .ready:
+                startPendingSettingsDrain()
+            case .discard:
+                overrides.clearPendingModelAndEffort()
+            case .waiting, .done:
+                break
+            }
+        }
+    }
+
+    private func schedulePendingSettingsFlush() {
+        let overrides = session.settingOverrides
+        guard overrides.hasPendingModelOrEffort else {
+            cancelPendingSettingsWatcher()
+            return
+        }
+        if canFlushPendingModelOrEffortNow {
+            startPendingSettingsDrain()
+            return
+        }
+        if switchTask != nil,
+            overrides.switchingSetting == .model || overrides.switchingSetting == .effort
+        {
+            return
+        }
+        startPendingSettingsWatcher()
+    }
+
+    private func popNextPendingSetting() -> AgentSettingOverrides.Setting? {
+        let overrides = session.settingOverrides
+        if let nextModel = overrides.pendingModel {
+            overrides.pendingModel = nil
+            if !modelChoiceMatches(confirmedSessionSettings?.model, choiceID: nextModel) {
+                overrides.inFlightModel = nextModel
+                return .model
+            }
+        }
+        if let nextEffort = overrides.pendingEffort {
+            overrides.pendingEffort = nil
+            let allowedEfforts = effortChoices(forModel: confirmedSessionSettings?.model)
+            if allowedEfforts.contains(nextEffort),
+                confirmedSessionSettings?.effort?.caseInsensitiveCompare(nextEffort) != .orderedSame
+            {
+                overrides.inFlightEffort = nextEffort
+                return .effort
+            }
+        }
+        return nil
+    }
+
+    private func startPendingSettingsDrain() {
+        let overrides = session.settingOverrides
+        guard canFlushPendingModelOrEffortNow else {
+            if overrides.hasPendingModelOrEffort {
+                startPendingSettingsWatcher()
+            }
+            return
+        }
+        guard let initialSetting = popNextPendingSetting() else {
+            cancelPendingSettingsWatcher()
+            return
+        }
+        cancelPendingSettingsWatcher()
+        overrides.switchingSetting = initialSetting
+        let settle = settleUnansweredSwitch
+        let taskID = UUID()
+        switchTaskID = taskID
+        switchTask = Task { @MainActor in
+            var shouldRetryWhenIdle = false
+            defer {
+                overrides.inFlightModel = nil
+                overrides.inFlightEffort = nil
+                if overrides.switchingSetting == .model || overrides.switchingSetting == .effort {
+                    overrides.switchingSetting = nil
+                }
+                if switchTaskID == taskID {
+                    switchTask = nil
+                    switchTaskID = nil
+                }
+                if !Task.isCancelled, overrides.hasPendingModelOrEffort {
+                    if shouldRetryWhenIdle {
+                        startPendingSettingsWatcher()
+                    } else {
+                        schedulePendingSettingsFlush()
+                    }
+                }
+            }
+            if await settle() != nil {
+                overrides.clearPendingModelAndEffort()
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                return
+            }
+            while !Task.isCancelled {
+                if let modelID = overrides.inFlightModel {
+                    let outcome = await applyModelChoice(modelID)
+                    overrides.inFlightModel = nil
+                    switch outcome {
+                    case .applied:
+                        break
+                    case .retryWhenIdle:
+                        if overrides.pendingModel == nil {
+                            overrides.pendingModel = modelID
+                        }
+                        shouldRetryWhenIdle = true
+                        return
+                    case .failed:
+                        overrides.clearPendingModelAndEffort()
+                        return
+                    }
+                } else if let effortLevel = overrides.inFlightEffort {
+                    let outcome = await applyEffortLevel(effortLevel)
+                    overrides.inFlightEffort = nil
+                    switch outcome {
+                    case .applied:
+                        break
+                    case .retryWhenIdle:
+                        if overrides.pendingEffort == nil {
+                            overrides.pendingEffort = effortLevel
+                        }
+                        shouldRetryWhenIdle = true
+                        return
+                    case .failed:
+                        overrides.pendingEffort = nil
+                        return
+                    }
+                }
+
+                guard !Task.isCancelled, overrides.hasPendingModelOrEffort else { return }
+                guard isOnStage(), chat != nil, chatDeparture == nil, isHostConnected else {
+                    overrides.clearPendingModelAndEffort()
+                    return
+                }
+                guard console.isHostReadyForInput(agent.hostID),
+                    !overrides.isSwitchingConversation,
+                    !isComposerSending,
+                    !session.agentKeys.isRunningQueuedWork,
+                    agentActivity() == .idle
+                else {
+                    shouldRetryWhenIdle = true
+                    return
+                }
+                guard let nextSetting = popNextPendingSetting() else { return }
+                overrides.switchingSetting = nextSetting
+            }
+        }
+    }
+
+    private func applyModelChoice(_ id: String) async -> SettingCommandOutcome<Void> {
+        switch program {
+        case .claude:
+            switch await typeCommand("/model \(id)", done: "Set model to", kept: "Kept model as") {
+            case .applied(let model):
+                setOverride(.model, model)
+                return .applied(())
+            case .retryWhenIdle:
+                return .retryWhenIdle
+            case .failed:
+                return .failed
+            }
+        case .agy:
+            let choices = agyModelChoices
+            let preferredEffort = session.settingOverrides.pendingEffort ?? confirmedSessionSettings?.effort
+            let slug = choices.first(where: { $0.id == id })?.slug(preferringEffort: preferredEffort) ?? id
+            switch await typeAgyCommand("/model \(slug)", kind: .model) {
+            case .applied(let confirmed):
+                let resolved = AgyModelCatalog.resolveDisplayLabel(confirmed.label, in: choices)
+                let confirmedModel = confirmed.footer?.model ?? resolved.model
+                let confirmedEffort = confirmed.footer != nil ? confirmed.footer?.effort : resolved.effort
+                setOverride(.model, confirmedModel)
+                setOverride(.effort, confirmedEffort ?? "")
+                if let queuedEffort = session.settingOverrides.pendingEffort,
+                    confirmedEffort?.caseInsensitiveCompare(queuedEffort) == .orderedSame
+                {
+                    session.settingOverrides.pendingEffort = nil
+                }
+                return .applied(())
+            case .retryWhenIdle:
+                return .retryWhenIdle
+            case .failed:
+                return .failed
+            }
+        case .codex:
+            switch await typeCodexSettingCommand("/model \(id)") {
+            case .applied(let confirmed):
+                setOverride(.model, confirmed.model)
+                setOverride(.effort, confirmed.effort ?? "")
+                if let queuedEffort = session.settingOverrides.pendingEffort,
+                    confirmed.effort?.caseInsensitiveCompare(queuedEffort) == .orderedSame
+                {
+                    session.settingOverrides.pendingEffort = nil
+                }
+                return .applied(())
+            case .retryWhenIdle:
+                return .retryWhenIdle
+            case .failed:
+                return .failed
+            }
+        default:
+            return .failed
+        }
+    }
+
+    private func applyEffortLevel(_ level: String) async -> SettingCommandOutcome<Void> {
+        switch program {
+        case .claude:
+            switch await typeCommand("/effort \(level)", done: "Set effort level to", kept: "Kept effort level as") {
+            case .applied:
+                setOverride(.effort, level)
+                return .applied(())
+            case .retryWhenIdle:
+                return .retryWhenIdle
+            case .failed:
+                return .failed
+            }
+        case .agy:
+            switch await typeAgyCommand("/effort \(level)", kind: .effort) {
+            case .applied(let confirmed):
+                if let footer = confirmed.footer {
+                    setOverride(.model, footer.model)
+                    setOverride(.effort, footer.effort ?? "")
+                } else {
+                    setOverride(.effort, confirmed.label.lowercased())
+                }
+                return .applied(())
+            case .retryWhenIdle:
+                return .retryWhenIdle
+            case .failed:
+                return .failed
+            }
+        case .codex:
+            switch await typeCodexSettingCommand("/model --reasoning=\(level)") {
+            case .applied(let confirmed):
+                setOverride(.model, confirmed.model)
+                setOverride(.effort, confirmed.effort ?? "")
+                return .applied(())
+            case .retryWhenIdle:
+                return .retryWhenIdle
+            case .failed:
+                return .failed
+            }
+        default:
+            return .failed
+        }
+    }
+
     private var isComposerSending: Bool {
         composer.messages.contains { $0.state == .sending }
     }
 
-    /// Runs one status-line switch at a time, and none while a Send types.
     private func switchSetting(
         _ setting: AgentSettingOverrides.Setting, _ work: @escaping @MainActor () async -> Void
     ) {
-        // A confirmation may close after a turn began; the menu's state is older.
         guard !isSwitchingSetting, !isComposerSending, !session.agentKeys.isRunningQueuedWork,
             agentActivity() == .idle
         else { return }
         switchingSetting = setting
         let settle = settleUnansweredSwitch
-        Task {
-            defer { switchingSetting = nil }
+        let overrides = session.settingOverrides
+        let taskID = UUID()
+        switchTaskID = taskID
+        switchTask = Task {
+            defer {
+                if overrides.switchingSetting == setting {
+                    overrides.switchingSetting = nil
+                }
+                if switchTaskID == taskID {
+                    switchTask = nil
+                    switchTaskID = nil
+                }
+                if !Task.isCancelled, overrides.hasPendingModelOrEffort {
+                    schedulePendingSettingsFlush()
+                }
+            }
             if await settle() != nil {
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
             } else {
@@ -1650,6 +2497,8 @@ struct AgentChatSurfaceView: View {
                 String(localized: "\(holder.name) already has this conversation open. Go to that Agent instead."))
         }
         let overrides = session.settingOverrides
+        cancelPendingSettingsWatcher()
+        overrides.clearPendingModelAndEffort()
         overrides.isSwitchingConversation = true
         defer { overrides.isSwitchingConversation = false }
         if let reason = await settleUnansweredSwitch() { return .refused(reason) }
@@ -1690,20 +2539,30 @@ struct AgentChatSurfaceView: View {
         return outcome
     }
 
-    /// After a switch whose paste or key got no answer: nothing goes until
-    /// the Host answers a read, and then the user hears once that the
-    /// command may still be in the Agent's input, as a Composer Send does.
-    private var settleUnansweredSwitch: @MainActor () async -> String? {
+    private func settleUnansweredSwitch(
+        savingEmptyScreenInto box: SettledScreenBox? = nil
+    ) -> @MainActor () async -> String? {
         let overrides = session.settingOverrides
         let io = chat?.screenIO
+        let program = program
+        let activity = agentActivity
         return {
+            box?.screen = nil
             guard overrides.lastSwitchHasNoAnswer else { return nil }
-            guard let io, (try? await io.readScreen()) != nil else {
+            guard let io, let screen = try? await io.readScreen() else {
                 return String(localized: "The Host has not answered the last setting change.")
             }
             overrides.lastSwitchHasNoAnswer = false
+            if PreSendGate.check(screen, program: program, activity: activity()) == .send {
+                box?.screen = screen
+                return nil
+            }
             return String(localized: "The last setting command may still be in the Agent's input. Check the terminal.")
         }
+    }
+
+    private var settleUnansweredSwitch: @MainActor () async -> String? {
+        settleUnansweredSwitch(savingEmptyScreenInto: nil)
     }
 
     /// Types one step of a switch. A refusal typed nothing; any other failure
@@ -1768,12 +2627,13 @@ struct AgentChatSurfaceView: View {
                 let screen = try? await readAgentScreen()
                 guard !Task.isCancelled, !isSwitchingSetting, isOnStage() else { return }
                 if let screen {
+                    chat?.updateShellCommands(from: screen)
                     let agy = AgyScreen(screen)
                     if let welcome = agy.welcomeModel {
                         welcomeModel = welcome.model
                         welcomeEffort = welcome.effort
                     }
-                    if let footer = agy.footerModel {
+                    if let footer = agy.footerModel, !session.settingOverrides.hasPendingModelOrEffort {
                         setOverride(.model, footer.model)
                         setOverride(.effort, footer.effort ?? "")
                         break
@@ -1862,33 +2722,84 @@ struct AgentChatSurfaceView: View {
         }
     }
 
-    /// Types `command` and Enter into the Agent, as the terminal would, then
-    /// watches the screen. Only an input box read as empty gets the command,
-    /// so a draft typed elsewhere is never submitted with it. Claude Code may
-    /// ask "Switch model?" (the cache is lost); the same question is put to
-    /// the user here, and their answer pressed there only while that question
-    /// still shows. Returns the confirmed value, not the requested alias;
-    /// `kept`, a No, or an unconfirmed command returns nil.
-    private func typeCommand(_ command: String, done: String, kept: String) async -> String? {
-        // A Blocked card's way in: on a herdr-core Host each step types only
-        // while the process read last still holds the terminal and its check
-        // passes on the screen it types over.
+    private enum SettingCommandOutcome<Value> {
+        case applied(Value)
+        case retryWhenIdle
+        case failed
+    }
+
+    private enum InputBoxReadiness {
+        case ready(ANSIScreen)
+        case retryWhenIdle
+        case failed
+    }
+
+    private func readReadyInputBox(
+        io: BlockedScreenIO,
+        generation: Int,
+        chat: AgentChatStore
+    ) async -> InputBoxReadiness {
+        let activity = agentActivity
+        for attempt in 0..<4 {
+            guard !Task.isCancelled, isOnStage(), chat.conversationGeneration == generation,
+                console.isHostReadyForInput(agent.hostID)
+            else { return .failed }
+            guard activity() == .idle, !isComposerSending, !session.agentKeys.isRunningQueuedWork,
+                !session.settingOverrides.isSwitchingConversation
+            else { return .retryWhenIdle }
+            guard let screen = try? await io.readScreen() else { return .failed }
+            guard !Task.isCancelled, isOnStage(), chat.conversationGeneration == generation else { return .failed }
+            let currentActivity = activity()
+            guard currentActivity == .idle, !isComposerSending, !session.agentKeys.isRunningQueuedWork,
+                !session.settingOverrides.isSwitchingConversation
+            else { return .retryWhenIdle }
+            switch PreSendGate.check(screen, program: program, activity: currentActivity) {
+            case .send:
+                return .ready(screen)
+            case .holdBlocked:
+                return .retryWhenIdle
+            case .hold(.text), .hold(.shellMode):
+                return .failed
+            case .hold:
+                if attempt < 3 {
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return .failed }
+                }
+            }
+        }
+        return .failed
+    }
+
+    private func typeCommand(_ command: String, done: String, kept: String) async -> SettingCommandOutcome<String> {
+        guard let chat else { return .failed }
+        let activity = agentActivity
+        guard activity() == .idle, !isComposerSending, !session.agentKeys.isRunningQueuedWork else {
+            return .retryWhenIdle
+        }
         if let reason = await confirmSession?() {
             permissionErrorMessage = reason
-            return nil
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return .failed
         }
-        guard let chat else { return nil }
         let io = chat.screenIO
         let generation = chat.conversationGeneration
-        let activity = agentActivity
-        do {
-            let before = try await io.readScreen()
-            guard PreSendGate.check(before, program: .claude, activity: activity()) == .send else {
-                throw CancellationError()
+        let before: ANSIScreen
+        switch await readReadyInputBox(io: io, generation: generation, chat: chat) {
+        case .ready(let screen):
+            before = screen
+        case .retryWhenIdle:
+            return .retryWhenIdle
+        case .failed:
+            if !Task.isCancelled, isOnStage() {
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
+            return .failed
+        }
+        do {
             let was = AgentSessionSettings.Outcome(of: command, done: done, kept: kept, on: before)
-            // A turn may have begun while the screen was read.
-            guard isOnStage(), chat.conversationGeneration == generation, activity() == .idle else { throw CancellationError() }
+            guard isOnStage(), chat.conversationGeneration == generation else { throw CancellationError() }
+            guard activity() == .idle, !isComposerSending, !session.agentKeys.isRunningQueuedWork else {
+                return .retryWhenIdle
+            }
             try await typeSwitchStep(io, .paste(command + " "), whileShowing: { PreSendGate.check($0, program: .claude, activity: .idle) == .send })
             try await Task.sleep(for: .milliseconds(150))
             guard isOnStage(), chat.conversationGeneration == generation, activity() == .idle else { throw CancellationError() }
@@ -1903,59 +2814,67 @@ struct AgentChatSurfaceView: View {
                 guard isOnStage(), chat.conversationGeneration == generation else { throw CancellationError() }
                 let outcome = AgentSessionSettings.Outcome(of: command, done: done, kept: kept, on: screen)
                 if let answered = outcome.answered(since: was) {
-                    if answered { return outcome.value }
+                    if answered, let value = outcome.value { return .applied(value) }
                     break
                 }
                 if !asked, let question = SwitchQuestion(screen) {
                     asked = true
-                    let yes = await withCheckedContinuation { switchQuestion = question.answering(with: $0) }
-                    // Another client may have answered it meanwhile; keys
-                    // then would land on whatever replaced it.
+                    let yes = await askSwitchQuestion(question)
+                    try Task.checkCancellation()
+                    guard isOnStage(), chat.conversationGeneration == generation else { throw CancellationError() }
                     _ = try await io.readScreen()
                     guard isOnStage(), chat.conversationGeneration == generation else { throw CancellationError() }
-                    // Yes is the highlighted first option; Esc is the TUI's go back.
-                    // Enter picks Yes only while the selection is still on it.
                     try await typeSwitchStep(io, .keys([yes ? "enter" : "esc"]), whileShowing: { screen in
                         guard let now = SwitchQuestion(screen) else { return false }
                         return now == question && (!yes || now.yesIsFocused)
                     })
-                    guard yes else { return nil }
+                    guard yes else { return .failed }
                 }
             }
         } catch {}
-        UINotificationFeedbackGenerator().notificationOccurred(.error)
-        return nil
+        if !Task.isCancelled, isOnStage() {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
+        return .failed
     }
 
-    /// Types an Antigravity CLI `/model <slug>` or `/effort <level>` command
-    /// into an empty idle input box. The trailing space dismisses agy's `/`
-    /// autocomplete popup so Enter executes the typed command rather than the
-    /// popup's selection; confirmation is read from the `> /model` or
-    /// `> /effort` block above the input box plus the updated live footer.
     private func typeAgyCommand(
         _ command: String, kind: AgyScreen.SettingCommand
-    ) async -> (label: String, footer: AgyScreen.FooterModel?)? {
+    ) async -> SettingCommandOutcome<(label: String, footer: AgyScreen.FooterModel?)> {
+        guard let chat else { return .failed }
+        let activity = agentActivity
+        guard activity() == .idle, !isComposerSending, !session.agentKeys.isRunningQueuedWork else {
+            return .retryWhenIdle
+        }
         if let reason = await confirmSession?() {
             permissionErrorMessage = reason
-            return nil
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return .failed
         }
-        guard let chat, !session.agentKeys.isRunningQueuedWork else { return nil }
         let io = chat.screenIO
         let generation = chat.conversationGeneration
-        let activity = agentActivity
-        do {
-            let before = try await io.readScreen()
-            guard PreSendGate.check(before, program: .agy, activity: activity()) == .send else {
-                throw CancellationError()
+        let before: ANSIScreen
+        switch await readReadyInputBox(io: io, generation: generation, chat: chat) {
+        case .ready(let screen):
+            before = screen
+        case .retryWhenIdle:
+            return .retryWhenIdle
+        case .failed:
+            if !Task.isCancelled, isOnStage() {
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
+            return .failed
+        }
+        do {
             let was = AgyScreen.CommandOutcome(of: kind, on: before)
-            guard isOnStage(), chat.conversationGeneration == generation,
-                !session.agentKeys.isRunningQueuedWork, activity() == .idle
-            else { throw CancellationError() }
+            guard isOnStage(), chat.conversationGeneration == generation else { throw CancellationError() }
+            guard !session.agentKeys.isRunningQueuedWork, !isComposerSending, activity() == .idle else {
+                return .retryWhenIdle
+            }
             if isCheckedAntigravity {
                 guard let writeCheck = chat.composerWriteCheck(for: composer) else { throw CancellationError() }
                 let outcome = await console.sendAntigravitySettingCommand(
-                    command + " ", for: agent, keepingTo: session.corePin,
+                    command + " ", for: liveAgent, keepingTo: session.corePin,
                     verifying: ComposerWriteVerification(session: writeCheck, droid: nil))
                 switch outcome {
                 case .submitted:
@@ -1992,35 +2911,47 @@ struct AgentChatSurfaceView: View {
                 let outcome = AgyScreen.CommandOutcome(of: kind, on: screen)
                 if let answered = outcome.answered(since: was) {
                     if answered, let label = outcome.value {
-                        return (label, AgyScreen(screen).footerModel)
+                        return .applied((label, AgyScreen(screen).footerModel))
                     }
                     break
                 }
             }
         } catch {}
-        UINotificationFeedbackGenerator().notificationOccurred(.error)
-        return nil
+        if !Task.isCancelled, isOnStage() {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
+        return .failed
     }
 
-    private func typeCodexSettingCommand(_ command: String) async -> (model: String, effort: String?)? {
+    private func typeCodexSettingCommand(_ command: String) async -> SettingCommandOutcome<(model: String, effort: String?)> {
+        guard let chat else { return .failed }
+        let activity = agentActivity
+        guard activity() == .idle, !isComposerSending, !session.agentKeys.isRunningQueuedWork else {
+            return .retryWhenIdle
+        }
         if let reason = await confirmSession?() {
             permissionErrorMessage = reason
             UINotificationFeedbackGenerator().notificationOccurred(.error)
-            return nil
+            return .failed
         }
-        guard let chat, !session.agentKeys.isRunningQueuedWork else { return nil }
         let io = chat.screenIO
         let generation = chat.conversationGeneration
-        let activity = agentActivity
-        do {
-            let before = try await io.readScreen()
-            guard PreSendGate.check(before, program: .codex, activity: activity()) == .send else {
-                throw CancellationError()
+        let before: ANSIScreen
+        switch await readReadyInputBox(io: io, generation: generation, chat: chat) {
+        case .ready(let screen):
+            before = screen
+        case .retryWhenIdle:
+            return .retryWhenIdle
+        case .failed:
+            if !Task.isCancelled, isOnStage() {
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
-            guard isOnStage(), chat.conversationGeneration == generation,
-                !session.agentKeys.isRunningQueuedWork, activity() == .idle
-            else {
-                throw CancellationError()
+            return .failed
+        }
+        do {
+            guard isOnStage(), chat.conversationGeneration == generation else { throw CancellationError() }
+            guard !session.agentKeys.isRunningQueuedWork, !isComposerSending, activity() == .idle else {
+                return .retryWhenIdle
             }
             try await typeSwitchStep(
                 io, .paste(command),
@@ -2065,28 +2996,64 @@ struct AgentChatSurfaceView: View {
                 guard isOnStage(), chat.conversationGeneration == generation else { throw CancellationError() }
                 switch CodexSessionScreen.switchOutcome(since: before, command: command, on: screen) {
                 case .changed(let model, let effort):
-                    return (model: model, effort: effort)
+                    return .applied((model: model, effort: effort))
                 case .failed(let message):
                     permissionErrorMessage = message
                     UINotificationFeedbackGenerator().notificationOccurred(.error)
-                    return nil
+                    return .failed
                 case nil:
                     break
                 }
             }
         } catch {}
-        UINotificationFeedbackGenerator().notificationOccurred(.error)
-        return nil
+        if !Task.isCancelled, isOnStage() {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
+        return .failed
     }
 
     private var switchQuestionShown: Binding<Bool> {
         Binding(get: { switchQuestion != nil }, set: { if !$0 { answerSwitch(false) } })
     }
 
-    private func answerSwitch(_ yes: Bool) {
-        guard let question = switchQuestion else { return }
+    private func askSwitchQuestion(_ question: SwitchQuestion) async -> Bool {
+        guard !Task.isCancelled, isOnStage() else { return false }
+        let (answers, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let pending = question.answering(with: continuation)
+        let questionID = pending.id
+        switchQuestion = pending
+        let watchdog = Task { @MainActor in
+            let deadline = ContinuousClock.now + .seconds(60)
+            while !Task.isCancelled {
+                if !isOnStage() || ContinuousClock.now >= deadline {
+                    answerSwitch(false, id: questionID)
+                    return
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        defer {
+            watchdog.cancel()
+            if switchQuestion?.id == questionID {
+                switchQuestion = nil
+            }
+            continuation.finish()
+        }
+        return await withTaskCancellationHandler {
+            for await accepted in answers {
+                return accepted
+            }
+            return false
+        } onCancel: {
+            continuation.finish()
+        }
+    }
+
+    private func answerSwitch(_ yes: Bool, id: UUID? = nil) {
+        guard let question = switchQuestion, id == nil || question.id == id else { return }
         switchQuestion = nil
-        question.answer?.resume(returning: yes)
+        question.answer?.yield(yes)
+        question.answer?.finish()
     }
 
     /// Chat's Stop: the program's Stop plan, in line with the Agent page's
@@ -2156,13 +3123,14 @@ struct AgentChatSurfaceView: View {
     /// though the store can keep the card it showed, or read an Antigravity
     /// CLI for its trust prompt as the departure clears its status.
     private var showsBlockedCard: Bool {
-        showsChatInput && chat?.blocked.replacesComposer == true && console.chatDeparture(of: agent.id) == nil
+        showsChatInput && chat?.blocked.replacesComposer == true && chatDeparture == nil
     }
 
     /// A Blocked Agent's dialog, answered in the Composer's place, or a sign
     /// that Chat is reading it (`showsBlockedCard`).
     private var blockedCard: AnyView? {
         guard let chat, showsBlockedCard else { return nil }
+        let actions = timelineActions
         return AnyView(
             BlockedCardView(
                 store: chat.blocked,
@@ -2170,7 +3138,17 @@ struct AgentChatSurfaceView: View {
                 // the Background Work line comes out of the card's share.
                 maxHeight: max(
                     120, (surfaceHeight - composerKeyboardLayout.contentInset) * 0.4 - backgroundWorkHeight),
-                openTerminal: { showAgentTerminal() }))
+                openTerminal: { showAgentTerminal() })
+                // The paths a question names open as a message's do.
+                .environment(\.chatFileOpener, actions.offersFiles ? actions.previewFile : nil)
+                .environment(\.chatImageOpener, cardImageOpener(actions)))
+    }
+
+    /// Opens an image or video a Blocked card's question names. A video goes
+    /// to the Files preview, as it does from a Chat row.
+    private func cardImageOpener(_ actions: ChatTimelineActions) -> ChatImageOpener? {
+        guard actions.offersFiles, let previewFile = actions.previewFile else { return nil }
+        return ChatImageOpener { path, title in previewFile(path, title) }
     }
 
     // MARK: Background Work
@@ -2187,7 +3165,10 @@ struct AgentChatSurfaceView: View {
                     isCondensed: condensesBackgroundWork,
                     isFolded: foldsBackgroundWork,
                     toggleFold: { foldsBackgroundWork.toggle() },
-                    openSwarm: { isShowingSwarm = true }
+                    openSwarm: { isShowingSwarm = true },
+                    isStepsFolded: foldsSteps,
+                    toggleStepsFold: { foldsSteps.toggle() },
+                    openSteps: { isShowingSteps = true }
                 ) { focus in
                     backgroundWorkFocus = focus
                     isShowingBackgroundWork = true
@@ -2211,7 +3192,7 @@ struct AgentChatSurfaceView: View {
             keyboardPresentation: composerKeyboardPresentation,
             inheritsKeyboard: keyboardHandoff.mode(for: agent.id) != nil
                 || (isOpening && keyboardHandoff.opensFocused),
-            hasInputReplacement: showsBlockedCard,
+            hasInputReplacement: showsBlockedCard || composer.voice.showsRecorder,
             keyboardIsLeaving: keyboardIsLeaving)
     }
 
@@ -2240,6 +3221,8 @@ struct AgentChatSurfaceView: View {
             addImage: offers.attachments && program != .amp ? { sharedModals.isSelectingPhoto = true } : nil,
             pasteImage: offers.attachments && program != .amp
                 ? { session.pasteClipboard() } : nil,
+            takePhoto: offers.attachments && program != .amp && ComposerCamera.isAvailable
+                ? { sharedModals.isTakingPhoto = true } : nil,
             addFile: offers.attachments && program != .amp ? { sharedModals.isSelectingFile = true } : nil,
             showAttachLinks: {},
             openTerminal: nil,
@@ -2253,7 +3236,12 @@ struct AgentChatSurfaceView: View {
             renameWorkspace: offers.renameWorkspace ? { sharedModals.isRenamingWorkspace = true } : nil,
             closeAgent: offers.close
                 ? {
-                    closeRequest = console.closeRequest(for: agent.id)
+                    let request = console.closeRequest(for: agent)
+                    guard request.asksFirst else {
+                        Task { await performClose() }
+                        return
+                    }
+                    closeRequest = request
                     isConfirmingClose = true
                 } : nil,
             backToConsole: { backToConsole() },
@@ -2263,7 +3251,7 @@ struct AgentChatSurfaceView: View {
                     title: title,
                     isPresented: $isConfirmingClose,
                     request: closeRequest,
-                    removeSavedChat: { if console.removeSavedChat(agent) { onClosed() } },
+                    removeSavedChat: { if console.removeSavedChat(liveAgent) { onClosed() } },
                     closeAgent: { Task { await performClose() } })
                 : nil,
             removesSavedChat: removesSavedChat)
@@ -2325,6 +3313,7 @@ struct AgentChatSurfaceView: View {
     /// The terminal takes over in place with the keyboard as Chat leaves it.
     private func showAgentTerminal() {
         cancelCheckAgain()
+        composer.setCommandMode(false)
         if keyboardIsUp { keyboardHandoff.arm(for: agent.id, mode: .text) }
         selectSurface(.terminal)
     }
@@ -2337,32 +3326,36 @@ struct AgentChatSurfaceView: View {
         onSwitch(id)
     }
 
-    private func armShellTerminalKeyboardHandoffIfKeyboardIsUp() {
-        if keyboardIsUp {
+    private func armShellTerminalKeyboardHandoff(_ carriesKeyboard: Bool) {
+        if carriesKeyboard {
             keyboardHandoff.armShellTerminal()
         } else {
             keyboardHandoff.cancelShellTerminal()
         }
     }
 
-    private func keyboardCarryingDrawer(_ drawer: WorkspaceTerminalDrawer) -> WorkspaceTerminalDrawer {
-        var carrying = drawer
-        let onSelect = drawer.onSelect
-        carrying.onSelect = { target in
+    private func openTerminalOverview() {
+        terminalOverviewCarriesKeyboard = keyboardIsUp
+        composerKeyboardDismissRequest += 1
+        isShowingTerminalOverview = true
+    }
+
+    private func pickFromTerminalOverview(_ pick: TerminalOverviewPick) {
+        guard let workspaceDrawer else { return }
+        let carriesKeyboard = terminalOverviewCarriesKeyboard
+        switch pick {
+        case .terminal(let target):
             if let agentID = target.agentID {
-                if agentID != agent.id, keyboardIsUp { keyboardHandoff.arm(for: agentID, mode: .text) }
+                if carriesKeyboard, agentID != agent.id { keyboardHandoff.arm(for: agentID, mode: .text) }
             } else {
-                armShellTerminalKeyboardHandoffIfKeyboardIsUp()
+                armShellTerminalKeyboardHandoff(carriesKeyboard)
             }
-            onSelect(target)
+            workspaceDrawer.onSelect(target)
+        case .newTerminal:
+            guard let onNewTerminal = workspaceDrawer.onNewTerminal else { return }
+            armShellTerminalKeyboardHandoff(carriesKeyboard)
+            onNewTerminal()
         }
-        if let onNewTerminal = drawer.onNewTerminal {
-            carrying.onNewTerminal = {
-                armShellTerminalKeyboardHandoffIfKeyboardIsUp()
-                onNewTerminal()
-            }
-        }
-        return carrying
     }
 
     // MARK: Chrome
@@ -2400,10 +3393,7 @@ struct AgentChatSurfaceView: View {
                 id: "terminals", title: "Terminals", systemImage: "apple.terminal.on.rectangle",
                 showsInRow: true
             ) {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
-                    isBackHeaderExpanded = true
-                    isHeaderDrawerOpen.toggle()
-                }
+                openTerminalOverview()
             })
         }
         if let showChanges {
@@ -2427,12 +3417,12 @@ struct AgentChatSurfaceView: View {
         }
         if console.offersTitleRename(for: agent) {
             actions.append(AgentDetailHeaderAction(id: "rename", title: "Rename", systemImage: "pencil") {
-                sharedModals.titleRename = console.titleRenameStore(for: agent)
+                sharedModals.titleRename = console.titleRenameStore(for: liveAgent)
             })
         }
         if console.offersHandOff(for: agent) {
             actions.append(AgentDetailHeaderAction(id: "hand-off", title: "Hand Off", systemImage: HandOffCopy.symbol) {
-                sharedModals.handOffRequest = HandOffRequest(source: agent)
+                sharedModals.handOffRequest = HandOffRequest(source: liveAgent)
             })
         }
         let offers = AgentDetailMenuOffers(
@@ -2442,13 +3432,14 @@ struct AgentChatSurfaceView: View {
             actions.append(AgentDetailHeaderAction(
                 id: "rename-tab", title: "Rename Tab", systemImage: "rectangle.and.pencil.and.ellipsis"
             ) {
-                sharedModals.tabRename = TabRenameRequest(hostID: agent.hostID, tabID: agent.agent.tabID,
-                                                          label: agent.tabLabel ?? "", instance: session.corePin.joined)
+                let current = liveAgent
+                sharedModals.tabRename = TabRenameRequest(hostID: current.hostID, tabID: current.agent.tabID,
+                                                          label: current.tabLabel ?? "", instance: session.corePin.joined)
             })
         }
         if offers.movePane {
             actions.append(AgentDetailHeaderAction(id: "move-pane", title: "Move to Workspace", systemImage: MovePaneCopy.symbol) {
-                sharedModals.movePaneRequest = MovePaneRequest(agent: agent, instance: session.corePin.joined)
+                sharedModals.movePaneRequest = MovePaneRequest(agent: liveAgent, instance: session.corePin.joined)
             })
         }
         if offers.copyPaneID, let paneID = console.capabilities(for: agent.hostID).copyablePaneID(agent.agent.paneID) {
@@ -2505,16 +3496,23 @@ private final class ChatFloatingControlsState {
 /// across `timelineFeed` updates so signal-only or pending-echo-only ticks skip
 /// O(N) entry marking and O(N) `ChatTimelineInput` equality on `@MainActor`.
 @MainActor
+private final class ShellCommandBaseline {
+    var count = 0
+}
+
+@MainActor
 private final class ChatTimelineEntriesMemo {
     private struct Key: Equatable {
         var generation: Int
         var revision: Int
         var history: BlockedHistory
         var outputs: ChatToolOutputs
+        var shellCommands: ChatShellCommandHistory
     }
 
     private var lastKey: Key?
     private var lastEntries: [ChatEntry] = []
+    private var lastTurns: [ChatTurn] = []
     private var entriesRevision = 0
 
     func resolve(
@@ -2522,22 +3520,33 @@ private final class ChatTimelineEntriesMemo {
         revision: Int,
         history: BlockedHistory,
         outputs: ChatToolOutputs,
-        rawEntries: [ChatEntry]
-    ) -> (entries: [ChatEntry], entriesRevision: Int) {
-        let key = Key(generation: generation, revision: revision, history: history, outputs: outputs)
-        if lastKey == key, lastEntries.count == rawEntries.count {
-            return (lastEntries, entriesRevision)
+        shellCommands: ChatShellCommandHistory,
+        rawEntries: [ChatEntry],
+        rawTurns: [ChatTurn]
+    ) -> (entries: [ChatEntry], turns: [ChatTurn], entriesRevision: Int) {
+        let key = Key(
+            generation: generation, revision: revision, history: history,
+            outputs: outputs, shellCommands: shellCommands)
+        if lastKey == key, lastEntries.count == rawEntries.count + shellCommands.records.count {
+            return (lastEntries, lastTurns, entriesRevision)
         }
         entriesRevision &+= 1
         let marked = outputs.marking(history.marking(rawEntries))
+        let merged = shellCommands.merging(into: marked, turns: rawTurns)
         lastKey = key
-        lastEntries = marked
-        return (marked, entriesRevision)
+        lastEntries = merged.entries
+        lastTurns = merged.turns
+        return (merged.entries, merged.turns, entriesRevision)
     }
 }
 
+private struct HeaderModelChoiceKey: Equatable, Sendable {
+    var id: String
+    var title: String
+}
+
 private struct HeaderChromeKey: Equatable, Sendable {
-    var agent: ConsoleAgent
+    var title: AgentDetailHeaderTitle
     var program: ChatProgram
     var paletteBackground: Color
     var paletteForeground: Color
@@ -2548,14 +3557,14 @@ private struct HeaderChromeKey: Equatable, Sendable {
     var usesVerticalToolbar: Bool
     var headerSharesBar: Bool
     var backHeaderTop: CGFloat
-    var statusTitle: String?
-    var sessionID: String?
-    var sessionSettings: AgentSessionSettings?
-    var isSessionControlsEnabled: Bool
-    var switchingSettingRaw: Int?
-    var allowsBypassPermissions: Bool
-    var agyModelsCount: Int
-    var codexChoicesCount: Int
+    var status: AgentDetailHeaderStatus?
+    var headerModel: String?
+    var headerEffort: String?
+    var hasQueuedModelOrEffort: Bool
+    var isModelControlsEnabled: Bool
+    var modelChoices: [HeaderModelChoiceKey]
+    var effortChoices: [String]
+    var selectedModelID: String
     var hasWorkspaceDrawer: Bool
     var hasChanges: Bool
     var hasFiles: Bool
@@ -2564,6 +3573,10 @@ private struct HeaderChromeKey: Equatable, Sendable {
     var offersHandOff: Bool
     var capabilities: HostCapabilities
     var isSavedChat: Bool
+    var agentWorkspaceID: String
+    var agentTabID: String
+    var agentPaneID: String
+    var agentTabLabel: String?
     var isConfirmingClose: Bool
     var closeRequest: AgentCloseRequest
 }
@@ -2590,15 +3603,19 @@ private struct ComposerChromeKey: Equatable, Sendable {
     var focusRequest: Int
     var keyboardDismissRequest: Int
     var keyboardIsLeaving: Bool
+    var supportsCommandMode: Bool
 }
 
 private struct ChatFloatingTimelineControlsOverlay: View {
     let controls: ChatFloatingControlsState
     let timeline: ChatTimelineModel
+    let chat: AgentChatStore?
     let showsTimeline: Bool
     let isHoldingTopJump: Bool
     let onCollapseHeightChange: (CGFloat) -> Void
+    let onArtifactHeightChange: (CGFloat) -> Void
     let collapse: () -> Void
+    let openArtifacts: () -> Void
     let jumpPrevious: () -> Void
     let jumpTop: () -> Void
     let jumpTopHoldingChanged: (Bool) -> Void
@@ -2613,6 +3630,11 @@ private struct ChatFloatingTimelineControlsOverlay: View {
                 isVisible: showsTimeline && isReady && controls.canCollapseTrajectory,
                 action: collapse)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onCollapseHeightChange($0) }
+            ChatFloatingArtifactsControl(
+                chat: chat,
+                isVisible: showsTimeline && isReady,
+                onClearanceChange: onArtifactHeightChange,
+                open: openArtifacts)
             ChatMessageJumpControl(
                 showsPrevious: showsTimeline && isReady
                     && (controls.canJumpToPreviousMessage || isHoldingTopJump),
@@ -2627,6 +3649,23 @@ private struct ChatFloatingTimelineControlsOverlay: View {
         .padding(.trailing, max(0, ChatTimelineMetrics.horizontalPadding - ChatMessageJumpControl.hitInset))
         .frame(maxWidth: ChatTimelineMetrics.maximumContentWidth)
         .frame(maxWidth: .infinity)
+    }
+}
+
+private struct ComposerDraftWatch: ViewModifier {
+    let chat: AgentChatStore?
+    let composer: AgentComposerStore
+    let skills: SkillsPaneStore?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: composer.composedDraft) { _, draft in
+                chat?.draftDidChange(to: draft)
+            }
+            .onChange(of: composer.draft.hasPrefix("/"), initial: true) { _, opensMenu in
+                guard opensMenu, !composer.isCommandMode, let skills else { return }
+                Task { await skills.loadIfNeeded() }
+            }
     }
 }
 
@@ -2651,14 +3690,26 @@ private struct BackgroundWorkInset: View {
     let isFolded: Bool
     let toggleFold: () -> Void
     let openSwarm: () -> Void
+    let isStepsFolded: Bool
+    let toggleStepsFold: () -> Void
+    let openSteps: () -> Void
     let open: (String?) -> Void
 
     var body: some View {
         let work = chat.backgroundWork
+        let transcript = chat.conversation.transcript
         let showsFinished = work.showsFinishedInStrip(
             agentStatus: chat.agent.status,
             isHostConnected: isHostConnected,
-            turns: chat.conversation.transcript.turns)
+            turns: transcript.turns)
+        let visibleSteps: ChatStepList? = transcript.steps.flatMap { steps in
+            steps.showsInStrip(
+                latestPromptOffset: transcript.latestPromptOffset,
+                showsFinished: showsFinished,
+                hasRunningBackgroundWork: work.hasUnfinished
+            ) ? steps : nil
+        }
+        let isStepsRunning = isHostConnected && work.isLive && (chat.agent.status == .working || work.hasUnfinished)
         ChatBackgroundWorkStrip(
             work: work,
             isHostConnected: isHostConnected,
@@ -2668,7 +3719,12 @@ private struct BackgroundWorkInset: View {
             toggleFold: toggleFold,
             open: open,
             swarm: chat.agySwarm,
-            openSwarm: openSwarm)
+            openSwarm: openSwarm,
+            steps: visibleSteps,
+            isStepsRunning: isStepsRunning,
+            isStepsFolded: isStepsFolded,
+            toggleStepsFold: toggleStepsFold,
+            openSteps: openSteps)
     }
 }
 
@@ -2739,51 +3795,16 @@ private struct ChatScrollEdgeEffect: View {
     }
 }
 
-/// Follows the Chat in place when the Console ends one and makes another, as
-/// after a long time away when the Host reconnects, or makes the first only
-/// once its Host is back after a relaunch. Chat otherwise follows only on
-/// appear, so the Chat in place would never read and would stay loading
-/// until Chat appeared again.
-@MainActor
-enum ChatStageEntry {
-    static func chatDidChange(to chat: AgentChatStore?, viewer: UUID, isOnStage: Bool) {
-        guard let chat, isOnStage else { return }
-        chat.show(viewer)
-    }
-}
 
-/// Hides Chat once the router says it left, after a disappear. SwiftUI also
-/// hands out disappears nobody caused, and after one it may never report the
-/// real departure, so a disappear while Chat is still on stage keeps checking
-/// until it isn't, or until the view appears again and cancels the wait.
-@MainActor
-enum ChatStageExit {
-    static func watch(
-        isOnStage: @escaping () -> Bool,
-        interval: Duration = .seconds(1),
-        hide: @escaping () -> Void
-    ) -> Task<Void, Never> {
-        Task { @MainActor in
-            await Task.yield()
-            while !Task.isCancelled {
-                if !isOnStage() {
-                    hide()
-                    return
-                }
-                try? await Task.sleep(for: interval)
-            }
-        }
-    }
-}
 
 /// Claude Code's "Switch model?" dialog as the screen shows it (2.1.319).
 private struct SwitchQuestion: Equatable, Sendable {
+    let id = UUID()
     let title: String
     let detail: String
     let yes: String
-    /// Whether the selection (`❯`) is on Yes, which Enter then picks.
     let yesIsFocused: Bool
-    var answer: CheckedContinuation<Bool, Never>?
+    var answer: AsyncStream<Bool>.Continuation?
 
     init?(_ screen: ANSIScreen) {
         let rows = screen.rows.map { $0.text.trimmingCharacters(in: .whitespaces) }
@@ -2792,7 +3813,6 @@ private struct SwitchQuestion: Equatable, Sendable {
         else { return nil }
         title = rows[top]
         detail = rows[(top + 1)..<option].filter { !$0.isEmpty }.joined(separator: " ")
-        // "❯ 1. Yes, switch to Sonnet 5.5" → "Yes, switch to Sonnet 5.5"
         yes = rows[option].range(of: "Yes, switch to").map { String(rows[option][$0.lowerBound...]) } ?? "Yes"
         yesIsFocused = rows[option].hasPrefix("❯")
     }
@@ -2801,7 +3821,7 @@ private struct SwitchQuestion: Equatable, Sendable {
         (a.title, a.detail, a.yes, a.yesIsFocused) == (b.title, b.detail, b.yes, b.yesIsFocused)
     }
 
-    func answering(with continuation: CheckedContinuation<Bool, Never>) -> SwitchQuestion {
+    func answering(with continuation: AsyncStream<Bool>.Continuation) -> SwitchQuestion {
         var copy = self
         copy.answer = continuation
         return copy

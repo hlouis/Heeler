@@ -57,17 +57,22 @@ struct ShellTerminalView: View {
     /// Where this screen hears and measures the keyboard. Nil gives it one of
     /// its own on UIKit's center; a test passes one it drives.
     var keyboardInsetOverride: TerminalKeyboardInset? = nil
+    var localScreen: (@MainActor (String) -> ANSIScreen?)? = nil
+    var readScreenBatch: (@MainActor @Sendable ([String]) async -> [String: ANSIScreen]?)? = nil
+    var hostLatency: (@MainActor () -> Duration?)? = nil
+    /// The Host's assigned SSH Certificate Profile ID, if any, for certificate renewal in ended dialogs.
+    var certificateProfileID: String? = nil
+    /// Whether the Host's SSH connection is currently connected.
+    var isHostConnected: Bool = true
     let onBack: @MainActor () async -> Void
 
-    /// An Agent's screen this one leaves for: one its shell started, or an
-    /// Agent row picked in the Workspace drawer.
+    /// An Agent's screen this one leaves for: one its shell started.
     enum AgentDeparture: Equatable {
         case started(ConsoleAgent.ID)
-        case drawer(ConsoleTerminal, agentID: ConsoleAgent.ID)
 
         var agentID: ConsoleAgent.ID {
             switch self {
-            case .started(let id), .drawer(_, agentID: let id): id
+            case .started(let id): id
             }
         }
     }
@@ -84,6 +89,9 @@ struct ShellTerminalView: View {
     /// Whether the terminal takes the keyboard back once the password sheet
     /// has gone: it had it before, or a password went in and Return is next.
     @State private var passwordReturnsKeyboard = false
+    @State private var certProfileStore = SSHCertificateProfileStore.shared
+    @State private var certRenewal = SSHCertificateRenewalController()
+    @State private var pendingCertRetry = false
     @Environment(\.portPreviewOpener) private var portPreview
     @Environment(\.themeAppearance) private var themeAppearance
     /// The scene root's window, known before this screen first renders.
@@ -104,8 +112,8 @@ struct ShellTerminalView: View {
     /// not Agent detail's input mode: hiding it here must not move every
     /// Agent back to the Composer. Off by default.
     @AppStorage(Self.shortcutRowDefaultsKey) private var isShortcutRowEnabled = false
-    /// The Workspace drawer's panel, while the back header's menu owns it.
-    @State private var isHeaderDrawerOpen = false
+    @State private var isShowingTerminalOverview = false
+    @State private var terminalOverviewKeyboard: TerminalKeyboardMode?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The window's own controls over this screen's top-leading corner, on
     /// a windowed iPad; see `onWindowControlsHeightChange`.
@@ -130,10 +138,13 @@ struct ShellTerminalView: View {
         screen.onPaste = { text, bracketed in
             store.requestPaste(text, bracketedPaste: bracketed)
         }
-        screen.onViewportTextChanged = { [passwordPrompts, noticeEdge = $sizeNoticeEdge] text in
+        screen.onViewportTextChanged = { [store, passwordPrompts, noticeEdge = $sizeNoticeEdge] text in
+            store.viewportTextDidChange(text)
             passwordPrompts.viewportDidChange(text)
-            let edge = TerminalSizeNotice.edge(forViewport: text)
-            if edge != noticeEdge.wrappedValue { noticeEdge.wrappedValue = edge }
+            if store.sizeNotice != nil || store.sizeReport?.isSetElsewhere == true {
+                let edge = TerminalSizeNotice.edge(forViewport: text)
+                if edge != noticeEdge.wrappedValue { noticeEdge.wrappedValue = edge }
+            }
         }
         screen.keyboardControl = keyboardControl
         screen.isLocalInputEnabled = true
@@ -316,24 +327,21 @@ struct ShellTerminalView: View {
                 colorScheme: terminal.themes.selection(for: themeAppearance)
                     .chromeColorScheme(for: themeAppearance),
                 edge: sizeNoticeEdge, top: sizeNoticeTop - terminalTopInset,
-                bottom: sizeNoticeBottom, isHidden: isHeaderDrawerOpen))
+                bottom: sizeNoticeBottom))
+            .onChange(of: store.sizeNotice != nil, initial: true) { _, hasNotice in
+                if hasNotice {
+                    let edge = TerminalSizeNotice.edge(forViewport: store.localViewportText ?? "")
+                    if edge != sizeNoticeEdge { sizeNoticeEdge = edge }
+                }
+            }
             .overlay(alignment: .bottomTrailing) { passwordButton }
             .overlay { statusOverlay }
             // Above the status dialog, whose dim would take every touch
             // meant for the handle, when an ended terminal's next step is
             // often another of the Workspace's terminals.
             .overlay {
-                if let workspaceDrawer {
-                    let drawer = keyboardCarryingDrawer(workspaceDrawer).palette(themePalette)
-                    // The back header's menu stands in for the edge handle
-                    // while the header is out; folded, the handle comes back.
-                    if isBackHeaderExpanded {
-                        drawer.openedFromHeader(
-                            $isHeaderDrawerOpen,
-                            panelTop: backHeaderTop + AgentDetailHeader.controlSize + 8)
-                    } else {
-                        drawer
-                    }
+                if let workspaceDrawer, !isBackHeaderExpanded {
+                    workspaceDrawer.opening(openTerminalOverview).palette(themePalette)
                 }
             }
             // The input row and controls dock must stay above the edge
@@ -397,6 +405,7 @@ struct ShellTerminalView: View {
                             Task { await goBack() }
                         } : nil,
                     actions: backHeaderActions,
+                    status: connectionRecoveryTitle.map { AgentDetailHeaderStatus(title: $0) },
                     controlPlacement: headerControlPlacement)
                 .environment(
                     \.colorScheme,
@@ -404,9 +413,6 @@ struct ShellTerminalView: View {
                         .chromeColorScheme(for: themeAppearance))
                 .padding(.horizontal, 12)
                 .padding(.top, backHeaderTop)
-                .onChange(of: isBackHeaderExpanded) { _, expanded in
-                    if !expanded { isHeaderDrawerOpen = false }
-                }
             }
             .onWindowControlsHeightChange { windowControlsHeight = $0 }
             .background {
@@ -438,16 +444,8 @@ struct ShellTerminalView: View {
                     .chromeColorScheme(for: themeAppearance),
                 for: .navigationBar
             )
-            .navigationBarBackButtonHidden(true)
             .interactivePopGestureEnabled(usesSystemBackSwipe)
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            // `toolbarColorScheme` takes effect only while the bar background
-            // is visible. A clear visible background keeps the bar visually
-            // absent while still applying status-bar contrast.
-            .toolbarBackground(Color.clear, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbar(.visible, for: .navigationBar)
+            .detailHeaderNavigationBar(headerControlPlacement)
             .detailHeaderBarControls(
                 headerControlPlacement, palette: themePalette,
                 isExpanded: $isBackHeaderExpanded,
@@ -485,9 +483,25 @@ struct ShellTerminalView: View {
             .modifier(ConsoleDetailPresentationRegistration(
                 agentID: agentID,
                 isPresenting: isConfirmingClose || store.pendingPaste != nil
-                    || store.pasteErrorMessage != nil || passwordRequest != nil))
+                    || store.pasteErrorMessage != nil || passwordRequest != nil
+                    || isShowingTerminalOverview || certRenewal.pendingManualPaste != nil))
+            .sshCertificateRenewalSheets(controller: certRenewal)
+            .retryAfterCertificateReconnect(pending: $pendingCertRetry, isHostConnected: isHostConnected) {
+                store.retryTerminal()
+            }
+            .workspaceTerminalOverview(
+                isPresented: $isShowingTerminalOverview,
+                drawer: workspaceDrawer,
+                screenColors: {
+                    terminal.themes.selection(for: themeAppearance).screenColors(for: themeAppearance)
+                },
+                localScreen: localScreen,
+                readBatch: readScreenBatch,
+                hostLatency: hostLatency,
+                onPick: pickFromTerminalOverview)
             .onChange(of: activity.activationCount, initial: true) { _, _ in
                 store.didBecomeActive(
+                    activation: activity.activationCount,
                     afterPossibleSuspension: activity.lastAbsenceMayHaveSuspended)
             }
             // A recovered terminal is a fresh surface that starts in Text and
@@ -574,10 +588,7 @@ struct ShellTerminalView: View {
         var actions: [AgentDetailHeaderAction] = []
         if workspaceDrawer != nil {
             actions.append(AgentDetailHeaderAction(id: "terminals", title: "Terminals", systemImage: "apple.terminal.on.rectangle") {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
-                    isBackHeaderExpanded = true
-                    isHeaderDrawerOpen.toggle()
-                }
+                openTerminalOverview()
             })
         }
         if let portPreview, portPreview.isOffered {
@@ -651,8 +662,7 @@ struct ShellTerminalView: View {
     }
 
     /// An Agent's screen takes this one over: one this shell started,
-    /// seconds after the Enter that started it, or an Agent row picked in
-    /// the Workspace drawer. Its terminal takes the keyboard over; Chat
+    /// seconds after the Enter that started it. Its terminal takes the keyboard over; Chat
     /// comes in once the keyboard has gone down, and the screen around this
     /// one brings it in (`AgentKeyboardDeparture`).
     private func leave(_ departure: AgentDeparture) {
@@ -677,8 +687,6 @@ struct ShellTerminalView: View {
         switch departure {
         case .started(let id):
             onAgentStarted?(id)
-        case .drawer(let target, _):
-            workspaceDrawer?.onSelect(target)
         }
     }
 
@@ -710,38 +718,43 @@ struct ShellTerminalView: View {
         keyboardHandoff.arm(for: id, mode: keyboardMode == .controls ? .controls : .text)
     }
 
-    private func armShellTerminalKeyboardHandoffIfKeyboardIsUp() {
+    private func armShellTerminalKeyboardHandoff(_ carriesKeyboard: Bool) {
         guard let keyboardHandoff else { return }
-        if isKeyboardUpForHandoff {
+        if carriesKeyboard {
             keyboardHandoff.armShellTerminal()
         } else {
             keyboardHandoff.cancelShellTerminal()
         }
     }
 
-    /// The drawer's routes replace this screen with an Agent or another
-    /// terminal; each captures the keyboard state before it leaves, and an
-    /// Agent leaves as a started one does (`leave(_:)`).
-    private func keyboardCarryingDrawer(_ drawer: WorkspaceTerminalDrawer) -> WorkspaceTerminalDrawer {
-        var carrying = drawer
-        let onSelect = drawer.onSelect
-        carrying.onSelect = { target in
+    private func openTerminalOverview() {
+        terminalOverviewKeyboard = isKeyboardUpForHandoff ? (keyboardMode == .controls ? .controls : .text) : nil
+        hideKeyboard()
+        isShowingTerminalOverview = true
+    }
+
+    private func pickFromTerminalOverview(_ pick: TerminalOverviewPick) {
+        guard let workspaceDrawer else { return }
+        let keyboard = terminalOverviewKeyboard
+        switch pick {
+        case .terminal(let target):
             if let agentID = target.agentID {
-                leave(.drawer(target, agentID: agentID))
-                return
+                if let keyboard, let keyboardHandoff {
+                    if chatDepartures?.opensOnChat(agentID) == true {
+                        keyboardHandoff.cancel(for: agentID)
+                    } else {
+                        keyboardHandoff.arm(for: agentID, mode: keyboard)
+                    }
+                }
+            } else {
+                armShellTerminalKeyboardHandoff(keyboard != nil)
             }
-            if target.paneID != store.identity.paneID {
-                armShellTerminalKeyboardHandoffIfKeyboardIsUp()
-            }
-            onSelect(target)
+            workspaceDrawer.onSelect(target)
+        case .newTerminal:
+            guard let onNewTerminal = workspaceDrawer.onNewTerminal else { return }
+            armShellTerminalKeyboardHandoff(keyboard != nil)
+            onNewTerminal()
         }
-        if let onNewTerminal = drawer.onNewTerminal {
-            carrying.onNewTerminal = {
-                armShellTerminalKeyboardHandoffIfKeyboardIsUp()
-                onNewTerminal()
-            }
-        }
-        return carrying
     }
 
     private var themePalette: TerminalThemePalette {
@@ -785,9 +798,18 @@ struct ShellTerminalView: View {
         keyboardControl.requestKeyboard()
     }
 
+    private var connectionRecoveryTitle: String? {
+        if store.terminalStatus == .reconnecting, store.hasRenderedOutput {
+            return String(localized: "Reconnecting…")
+        }
+        return nil
+    }
+
     @ViewBuilder
     private var statusOverlay: some View {
-        if let presentation = TerminalStatusPresentation(status: store.terminalStatus) {
+        if connectionRecoveryTitle == nil,
+            let presentation = TerminalStatusPresentation(status: store.terminalStatus)
+        {
             switch presentation.kind {
             case .connecting:
                 HostLinkStatus(
@@ -799,19 +821,40 @@ struct ShellTerminalView: View {
                     appearance: themeAppearance,
                     backdrop: true)
             case .ended:
-                TerminalStatusDialog(
-                    systemImage: "cable.connector.slash",
-                    title: presentation.title,
-                    message: presentation.message,
-                    palette: themePalette,
-                    dimsBackground: presentation.dimsBackground
-                ) {
-                    Button("Reattach") { store.retryTerminal() }
-                        .buttonStyle(.terminalStatusPrimary)
-                    if !managesLifecycle, offersTakeOver {
-                        Button("Take Over") { store.takeOverTerminal() }
-                            .buttonStyle(.terminalStatusSecondary)
-                            .accessibilityHint("Disconnects another client's attachment to this terminal")
+                if !isHostConnected,
+                    let certIssue = certProfileStore.actionableIssue(forProfileID: certificateProfileID)
+                {
+                    SSHCertificateTerminalStatusDialog(
+                        issue: certIssue,
+                        controller: certRenewal,
+                        hostName: hostName,
+                        palette: themePalette,
+                        dimsBackground: presentation.dimsBackground,
+                        sourceID: "shellTerminal.\(agentID.hostID.uuidString)",
+                        accessibilityID: "shellTerminal.renewCertificate",
+                        onRenewed: { _, _ in pendingCertRetry = true }
+                    ) {
+                        if !managesLifecycle, offersTakeOver {
+                            Button("Take Over") { store.takeOverTerminal() }
+                                .buttonStyle(.terminalStatusSecondary)
+                                .accessibilityHint("Disconnects another client's attachment to this terminal")
+                        }
+                    }
+                } else {
+                    TerminalStatusDialog(
+                        systemImage: "cable.connector.slash",
+                        title: presentation.title,
+                        message: presentation.message,
+                        palette: themePalette,
+                        dimsBackground: presentation.dimsBackground
+                    ) {
+                        Button("Reattach") { store.retryTerminal() }
+                            .buttonStyle(.terminalStatusPrimary)
+                        if !managesLifecycle, offersTakeOver {
+                            Button("Take Over") { store.takeOverTerminal() }
+                                .buttonStyle(.terminalStatusSecondary)
+                                .accessibilityHint("Disconnects another client's attachment to this terminal")
+                        }
                     }
                 }
             case .finished:

@@ -73,23 +73,25 @@ struct AgentUsageBackgroundRefresh {
     func run(
         hosts records: [Host], publisher: AgentUsageWidgetPublisher, isUsageEnabled: @MainActor () -> Bool
     ) async {
-        let records = AgentUsageHost.grouped(records).flatMap { host in
-            AgentUsageSettings.choice(for: host.records.map(\.id), in: defaults).readsUsage ? host.records : []
+        let enabledHosts = AgentUsageHost.grouped(records).filter { host in
+            AgentUsageSettings.choice(for: host.records.map(\.id), in: defaults).readsUsage
         }
-        let stale = AgentUsageHost.grouped(records).filter { publisher.isStale($0.id, readAt: nil) }
+        let records = enabledHosts.flatMap(\.records)
+        let stale = enabledHosts.filter { publisher.isStale($0.id, readAt: nil) }
+        let staleByID = Dictionary(uniqueKeysWithValues: stale.map { ($0.id, $0) })
         let read = self.readHost
-        var answered: [Host.ID: Int] = [:]
-        var landed: [Host.ID: [Int: Answer]] = [:]
         var readings: [Host.ID: AgentUsageWidgetReading] = [:]
-        await withTaskGroup(of: (Host.ID, Int, Answer?).self) { group in
+        await withTaskGroup(of: HostAnswers.self) { group in
             for host in stale {
                 let limits = AgentUsageSettings.choice(for: host.records.map(\.id), in: defaults).limits
                 let claudeLimits = limits.claude
                 let codexLimits = limits.codex
                 let agyLimits = limits.agy
-                for (index, record) in host.records.enumerated() {
-                    group.addTask {
-                        let answer = await read(record, claudeLimits, codexLimits, agyLimits).map { state in
+                group.addTask {
+                    var landed: [Int: Answer] = [:]
+                    for (index, record) in host.records.enumerated() {
+                        guard !Task.isCancelled else { return HostAnswers(hostID: host.id, landed: [:]) }
+                        if let state = await read(record, claudeLimits, codexLimits, agyLimits) {
                             let filtered: AgentUsageStore.State =
                                 if case .available(var report) = state {
                                     {
@@ -101,35 +103,43 @@ struct AgentUsageBackgroundRefresh {
                                 } else {
                                     state
                                 }
-                            return Answer(
+                            let answer = Answer(
                                 state: filtered,
                                 isConnected: !record.serverKind.usesHostHelper || !filtered.couldNotReachHost,
                                 readAt: .now)
+                            landed[index] = answer
+                            if case .available = filtered {
+                                break
+                            }
                         }
-                        return (host.id, index, answer)
                     }
+                    return HostAnswers(hostID: host.id, landed: landed)
                 }
             }
-            for await (hostID, index, answer) in group {
+            for await result in group {
+                let hostID = result.hostID
+                let landed = result.landed
                 guard isUsageEnabled() else {
                     group.cancelAll()
                     return
                 }
-                guard !Task.isCancelled else { continue }
-                answered[hostID, default: 0] += 1
-                if let answer { landed[hostID, default: [:]][index] = answer }
-                guard let host = stale.first(where: { $0.id == hostID }),
-                    let reading = Self.reading(
-                        of: host, from: landed[hostID] ?? [:],
-                        everyServerAnswered: answered[hostID] == host.records.count)
+                guard !Task.isCancelled,
+                    let host = staleByID[hostID],
+                    let reading = Self.reading(of: host, from: landed, everyServerAnswered: true)
                 else { continue }
                 readings[hostID] = reading
                 publisher.publish(stale.compactMap { readings[$0.id] }, updating: records)
             }
         }
+        await publisher.flush()
     }
 
     /// What one of a Host's Servers answered.
+    private struct HostAnswers: Sendable {
+        let hostID: Host.ID
+        let landed: [Int: Answer]
+    }
+
     private struct Answer: Sendable {
         let state: AgentUsageStore.State
         let isConnected: Bool
@@ -150,7 +160,7 @@ struct AgentUsageBackgroundRefresh {
         if case .available = chosen.state {} else if !everyServerAnswered { return nil }
         return AgentUsageWidgetReading(
             id: host.id, name: host.name, state: chosen.state, readAt: chosen.readAt,
-            isConnected: chosen.isConnected)
+            isConnected: chosen.isConnected, keepsLastReadings: true)
     }
 }
 
@@ -175,16 +185,20 @@ extension AgentUsageBackgroundRefresh {
             let settings = SSHTransportSettings(
                 host: host, credentials: resolved,
                 hostKeyPolicy: HostKeyPolicy(knownHosts: knownHosts) { _ in false })
+            let diskCache = AgentUsageDiskCache.defaultIfEnabled
+            let cacheContext = diskCache.map { AgentUsageActiveCache.Context(hostID: host.id, cache: $0) }
             do {
                 if host.serverKind == .herdrCore {
                     let transport = try await connector.connectCore(settings: settings)
                     let helper = transport.hostHelperHost
-                    let state = await readWithRereads(sleep: sleep) {
-                        try await AgentUsageStore.reading(
-                            overHelper: helper, session: host.sessionName,
-                            timeZone: timeZone, claudeLimits: claudeLimits,
-                            codexLimits: codexLimits, agyLimits: agyLimits
-                        ).state
+                    let state = await AgentUsageActiveCache.$context.withValue(cacheContext) {
+                        await readWithRereads(sleep: sleep) {
+                            try await AgentUsageStore.reading(
+                                overHelper: helper, session: host.sessionName,
+                                timeZone: timeZone, claudeLimits: claudeLimits,
+                                codexLimits: codexLimits, agyLimits: agyLimits
+                            ).state
+                        }
                     }
                     try? await transport.close()
                     return state
@@ -192,12 +206,14 @@ extension AgentUsageBackgroundRefresh {
                 if host.serverKind == .tmux {
                     let transport = try await connector.connectTmux(settings: settings)
                     let helper = transport.hostHelperHost
-                    let state = await readWithRereads(sleep: sleep) {
-                        try await AgentUsageStore.reading(
-                            overHelper: helper, tmuxSocket: host.tmuxSocketName,
-                            tmuxPaths: host.storedTmuxPaths, timeZone: timeZone,
-                            claudeLimits: claudeLimits, codexLimits: codexLimits, agyLimits: agyLimits
-                        ).state
+                    let state = await AgentUsageActiveCache.$context.withValue(cacheContext) {
+                        await readWithRereads(sleep: sleep) {
+                            try await AgentUsageStore.reading(
+                                overHelper: helper, tmuxSocket: host.tmuxSocketName,
+                                tmuxPaths: host.storedTmuxPaths, timeZone: timeZone,
+                                claudeLimits: claudeLimits, codexLimits: codexLimits, agyLimits: agyLimits
+                            ).state
+                        }
                     }
                     try? await transport.close()
                     return state
@@ -205,20 +221,29 @@ extension AgentUsageBackgroundRefresh {
                 if host.serverKind == .rex {
                     let transport = try await connector.connectCore(settings: settings)
                     let helper = transport.hostHelperHost
-                    let state = await readWithRereads(sleep: sleep) {
-                        try await AgentUsageStore.reading(
-                            overHelper: helper, rexSocket: host.rexSocket, timeZone: timeZone,
-                            claudeLimits: claudeLimits, codexLimits: codexLimits, agyLimits: agyLimits
-                        ).state
+                    let state = await AgentUsageActiveCache.$context.withValue(cacheContext) {
+                        await readWithRereads(sleep: sleep) {
+                            try await AgentUsageStore.reading(
+                                overHelper: helper, rexSocket: host.rexSocket, timeZone: timeZone,
+                                claudeLimits: claudeLimits, codexLimits: codexLimits, agyLimits: agyLimits
+                            ).state
+                        }
                     }
                     try? await transport.close()
                     return state
                 }
                 let transport = try await connector.connect(settings: settings)
-                let state = await readWithRereads(sleep: sleep) {
-                    try await AgentUsageStore.read(
-                        over: transport, timeZone: timeZone,
-                        claudeLimits: claudeLimits, codexLimits: codexLimits, agyLimits: agyLimits)
+                let pluginBox = BackgroundPluginBox(initial: diskCache?.loadPlugin(for: host.id))
+                let state = await AgentUsageActiveCache.$context.withValue(cacheContext) {
+                    await readWithRereads(sleep: sleep) {
+                        let cached = await pluginBox.current()
+                        return try await AgentUsageStore.reading(
+                            over: transport, timeZone: timeZone,
+                            claudeLimits: claudeLimits, codexLimits: codexLimits, agyLimits: agyLimits,
+                            cachedPlugin: cached,
+                            onPluginResolved: { plugin in await pluginBox.store(plugin) }
+                        ).state
+                    }
                 }
                 try? await transport.close()
                 return state
@@ -228,9 +253,25 @@ extension AgentUsageBackgroundRefresh {
         }, defaults: defaults)
     }
 
-    /// One read, and a few more while its answer says another is worth waiting
-    /// for. A failed re-read keeps the state already read.
-    private static func readWithRereads(
+    private actor BackgroundPluginBox {
+        private var plugin: AgentUsageStore.ResolvedPlugin?
+
+        init(initial: AgentUsageStore.ResolvedPlugin? = nil) {
+            plugin = initial
+        }
+
+        func current() -> AgentUsageStore.ResolvedPlugin? { plugin }
+
+        func store(_ plugin: AgentUsageStore.ResolvedPlugin?) {
+            self.plugin = plugin
+        }
+    }
+
+    private nonisolated static let fastRereadDelays: [Duration] = [
+        .milliseconds(250), .milliseconds(500), .seconds(1), .seconds(2), .seconds(3), .seconds(3),
+    ]
+
+    private nonisolated static func readWithRereads(
         sleep: @Sendable (Duration) async throws -> Void,
         read: () async throws -> AgentUsageStore.State
     ) async -> AgentUsageStore.State {
@@ -242,8 +283,10 @@ extension AgentUsageBackgroundRefresh {
             }
         }
         var state = await readOnce()
-        for _ in 0..<refreshingRereads {
-            guard wantsAnotherRead(state), (try? await sleep(AgentUsageStore.pollInterval)) != nil else { break }
+        for attempt in 0..<refreshingRereads {
+            guard let delay = rereadDelay(for: state, attempt: attempt),
+                (try? await sleep(delay)) != nil
+            else { break }
             let next = await readOnce()
             if case .failed = next { break }
             state = next
@@ -251,11 +294,14 @@ extension AgentUsageBackgroundRefresh {
         return state
     }
 
-    private static func wantsAnotherRead(_ state: AgentUsageStore.State) -> Bool {
+    private nonisolated static func rereadDelay(for state: AgentUsageStore.State, attempt: Int) -> Duration? {
         switch state {
-        case .available(let report): report.refreshing == true
-        case .hostHelper(.waitingForCore), .hostHelper(.waitingForTmux), .hostHelper(.waitingForRex): true
-        default: false
+        case .available(let report) where report.refreshing == true:
+            fastRereadDelays[min(attempt, fastRereadDelays.count - 1)]
+        case .hostHelper(.waitingForCore), .hostHelper(.waitingForTmux), .hostHelper(.waitingForRex):
+            AgentUsageStore.pollInterval
+        default:
+            nil
         }
     }
 }

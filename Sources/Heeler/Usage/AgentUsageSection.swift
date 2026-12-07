@@ -48,7 +48,9 @@ struct AgentUsageContent: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(program.displayName)
                         .font(.headline)
-                    AgentUsageLimitsView(program: program.program, limits: program.usageLimits)
+                    AgentUsageLimitsView(
+                        program: program.program, limits: program.usageLimits,
+                        isRefreshing: report.isProgramLimitsRefreshing(program.program))
                     if program.tokenUsage.state == "ok", let totals = program.tokenUsage.totals {
                         Text("Token Usage on this Host")
                             .font(.subheadline)
@@ -133,7 +135,15 @@ struct AgentUsageSection: View {
 
     var body: some View {
         Section("Usage") {
-            if case .available(let report) = store.state {
+            if store.isInitialLoading {
+                loadingSummary
+                if case .available(let report) = store.state, report.hasReadyLimits {
+                    let scope = AgentUsageScope.cached(for: [entry.reading])
+                    if let chip = AgentUsageLimitChip.closest(in: scope) {
+                        AgentUsageLimitRow(chip: chip)
+                    }
+                }
+            } else if case .available(let report) = store.state {
                 summary(report)
             } else {
                 AgentUsageContent(state: store.state, refreshFailure: store.refreshFailure,
@@ -144,7 +154,7 @@ struct AgentUsageSection: View {
                     .accessibilityIdentifier("usage.open")
             }
         }
-        .task(id: store.refreshKey) { await store.refresh() }
+        .task(id: store.refreshKey) { await store.refresh(userInitiated: true) }
     }
 
     private var entry: AgentUsageHostEntry {
@@ -162,9 +172,34 @@ struct AgentUsageSection: View {
         .contentShape(.rect)
     }
 
+    private var loadingSummary: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Estimated API cost · Last 30 days")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Text(verbatim: "US$0,000.00")
+                .font(.system(size: 28, weight: .semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .redacted(reason: .placeholder)
+                .agentUsageShimmer()
+            Text(verbatim: "000M tokens on this Host")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .redacted(reason: .placeholder)
+                .agentUsageShimmer()
+            AgentUsageDayStripPlaceholder()
+                .padding(.top, 10)
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading Usage…")
+    }
+
     @ViewBuilder
     private func summary(_ report: AgentUsageReport) -> some View {
-        let scope = AgentUsageScope(readings: [entry.reading])
+        let scope = AgentUsageScope.cached(for: [entry.reading])
         let total = scope.total(.last30Days)
         VStack(alignment: .leading, spacing: 2) {
             Text("Estimated API cost · Last 30 days")
@@ -199,10 +234,14 @@ struct AgentUsageSection: View {
 }
 
 /// The last 30 days as one row of cells, oldest first.
-struct AgentUsageDayStrip: View {
+struct AgentUsageDayStrip: View, Equatable {
     let scope: AgentUsageScope
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.scope == rhs.scope
+    }
 
     var body: some View {
         let dates = Array(scope.dates.suffix(30))
@@ -226,6 +265,38 @@ struct AgentUsageDayStrip: View {
                 Text(dates.first.map {
                     AgentUsageCalendarDay.text($0, locale: locale, calendar: calendar, includesYear: false)
                 } ?? "")
+                Spacer()
+                Text("Today")
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+struct AgentUsageDayStripPlaceholder: View {
+    var body: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 2) {
+                ForEach(0..<30, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                        .overlay {
+                            if index == 29 {
+                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                    .strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1.5)
+                            }
+                        }
+                }
+            }
+            .frame(height: 26)
+            .overlay { AgentUsageShimmerSweep() }
+            .clipped()
+            HStack {
+                Text(verbatim: "00 Nov")
+                    .redacted(reason: .placeholder)
+                    .agentUsageShimmer()
                 Spacer()
                 Text("Today")
             }
@@ -262,6 +333,9 @@ struct AgentUsageLimitRow: View {
                         .stroke(AgentUsageStyle.color(for: chip.program),
                             style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
+                } else if chip.isLoading {
+                    ProgressView()
+                        .controlSize(.small)
                 }
             }
             .frame(width: 28, height: 28)

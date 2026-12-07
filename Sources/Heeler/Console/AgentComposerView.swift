@@ -1,93 +1,9 @@
 import SwiftUI
 import UIKit
 
-enum AgentComposerKeyboardPresentation: Equatable, Sendable {
-    case hidden
-    case system
-    case tools
-
-    /// The tools dock follows the Keys dock's responder policy; see
-    /// `TerminalKeyboardMode.controlsReleaseFirstResponder`.
+extension AgentComposerKeyboardPresentation {
     @MainActor static var toolsDockReleasesFocus: Bool {
         TerminalKeyboardMode.controlsReleaseFirstResponder
-    }
-}
-
-/// Pulling the Composer's grabber down to hide the keyboard. The system's
-/// interactive dismissal belongs to scroll views and starts only once the
-/// finger reaches the keyboard, a whole card away from here. So the grabber
-/// alone follows the finger, against growing resistance, and the keyboard
-/// goes the moment the pull is long enough, without waiting for the release.
-enum AgentComposerKeyboardPull {
-    /// The grabber's touch area: it reaches this far above the card, into
-    /// the gap under the status line, and stops short of the input's text.
-    static let touchOverhang: CGFloat = 6
-    static let touchHeight: CGFloat = 22
-    /// Narrower than the card, clear of the screen edge's back gesture.
-    static let touchWidth: CGFloat = 160
-
-    private static let hidingDistance: CGFloat = 44
-    private static let flickDistance: CGFloat = 120
-    /// How far the grabber could go, however long the pull.
-    private static let travel: CGFloat = 18
-    /// `UIScrollView`'s rubber-band coefficient.
-    private static let resistance: CGFloat = 0.55
-
-    /// Downward only, each point of the finger moving the grabber less.
-    static func grabberOffset(translation: CGFloat) -> CGFloat {
-        let pull = max(0, translation)
-        return (1 - 1 / (pull * resistance / travel + 1)) * travel
-    }
-
-    static func reachesHidingDistance(translation: CGFloat) -> Bool {
-        translation >= hidingDistance
-    }
-
-    /// A release short of the distance that was still heading down fast.
-    static func isFlickDown(translation: CGFloat, predictedTranslation: CGFloat) -> Bool {
-        translation > 0 && predictedTranslation >= flickDistance
-    }
-}
-
-struct AgentComposerKeyboardLayout: Equatable {
-    /// Used only when `lastPresentedHeight` is still zero. Any positive
-    /// measurement is the tools footprint as-is, even when it is shorter
-    /// than this value.
-    static let minimumToolsHeight: CGFloat = 260
-
-    let contentInset: CGFloat
-    let availableToolsHeight: CGFloat
-
-    /// `softwareKeyboardDismissed` releases the `.system` pin once the
-    /// software keyboard really left while focus stayed (a hardware keyboard
-    /// attached); see ``TerminalKeyboardInset/isSoftwareKeyboardDismissed``.
-    init(
-        currentHeight: CGFloat,
-        lastPresentedHeight: CGFloat,
-        presentation: AgentComposerKeyboardPresentation,
-        softwareKeyboardDismissed: Bool = false
-    ) {
-        switch presentation {
-        case .hidden:
-            availableToolsHeight = lastPresentedHeight
-            contentInset = currentHeight
-        case .system:
-            availableToolsHeight = lastPresentedHeight
-            // The pin bridges transient dips (Tools→iOS pre-show, input-view
-            // swaps), never a confirmed dismissal.
-            contentInset =
-                softwareKeyboardDismissed
-                ? currentHeight : max(currentHeight, lastPresentedHeight)
-        case .tools:
-            // Only the unmeasured path may invent a height. A positive
-            // measurement, including compact landscape footprints below
-            // `minimumToolsHeight`, is the tools dock's exact size.
-            let toolsHeight =
-                lastPresentedHeight > 0
-                ? lastPresentedHeight : Self.minimumToolsHeight
-            availableToolsHeight = toolsHeight
-            contentInset = toolsHeight
-        }
     }
 }
 
@@ -99,6 +15,7 @@ struct AgentComposerActions {
     let addImage: (() -> Void)?
     /// Stages the clipboard's image as Add Image would. Nil hides the entry.
     var pasteImage: (() -> Void)? = nil
+    var takePhoto: (() -> Void)? = nil
     let addFile: (() -> Void)?
     let showAttachLinks: () -> Void
     let openTerminal: (() -> Void)?
@@ -132,65 +49,8 @@ struct AgentComposerActions {
     var removesSavedChat = false
 }
 
-/// What removing a saved Chat entry says, from its row or its detail.
-enum SavedChatRemovalCopy {
-    static let action = String(localized: "Remove Saved Chat")
-    static let question = String(localized: "Remove Saved Chat?")
-    static let confirm = String(localized: "Remove")
 
-    static func message(naming name: String) -> String {
-        String(localized: "Removes \u{201C}\(name)\u{201D} and its saved messages from this device. If the Agent is still running, it returns when the Host connects.")
-    }
-}
 
-/// What Close Agent's dialog asks for, fixed when it opens. A Host that
-/// connects behind the dialog must not turn the removal it promised into a
-/// remote close, so the dialog never rereads whether the Chat is still saved.
-enum AgentCloseRequest: Equatable, Sendable {
-    case closeAgent
-    case removeSavedChat
-}
-
-/// Close Agent's confirmation, hung off the More button that asked for it:
-/// on iOS 26 the dialog is a popover, and anchored to the whole Agent screen
-/// its arrow pointed at nothing in the middle of the terminal.
-struct AgentCloseConfirmation {
-    let title: String
-    let isPresented: Binding<Bool>
-    let request: AgentCloseRequest
-    let removeSavedChat: () -> Void
-    let closeAgent: () -> Void
-
-    var question: String {
-        switch request {
-        case .closeAgent: String(localized: "Close \(title)?")
-        case .removeSavedChat: SavedChatRemovalCopy.question
-        }
-    }
-
-    var confirmLabel: String {
-        switch request {
-        case .closeAgent: String(localized: "Close Agent")
-        case .removeSavedChat: SavedChatRemovalCopy.confirm
-        }
-    }
-
-    var message: String {
-        switch request {
-        case .closeAgent:
-            String(localized: "This closes the pane on the Host and removes the agent everywhere. This can't be undone.")
-        case .removeSavedChat:
-            SavedChatRemovalCopy.message(naming: title)
-        }
-    }
-
-    func confirm() {
-        switch request {
-        case .closeAgent: closeAgent()
-        case .removeSavedChat: removeSavedChat()
-        }
-    }
-}
 
 extension View {
     @ViewBuilder
@@ -210,6 +70,11 @@ extension View {
             self
         }
     }
+}
+
+private struct ComposerAddMenuKey: Equatable, Sendable {
+    let snapshot: AgentActionMenuSnapshot
+    let isCommandMode: Bool
 }
 
 struct AgentComposerLinkPresentation: Equatable {
@@ -282,6 +147,7 @@ struct AgentComposerView: View {
     var inputMode: AgentInputMode = .composer
     /// How Send, Retry and ⌘↩ deliver. Chat passes its own.
     var sendPolicy: ComposerDeliveryPolicy = .terminal
+    var commandSendPolicy: (@MainActor () -> ComposerDeliveryPolicy)? = nil
     /// Chat's `/` menu, in place of the inline Skill suggestions; nil
     /// outside Chat.
     var commandMenu: [ChatCommand]? = nil
@@ -312,6 +178,7 @@ struct AgentComposerView: View {
     /// False on a Host that cannot deliver a draft yet: no Send, no Stop, and
     /// Return and ⌘↩ send nothing.
     var offersSend = true
+    var supportsCommandMode = false
     /// The app's microphone owner; absent in previews and tests, which
     /// leaves the mic out.
     @Environment(VoiceInputSession.self) private var voiceInput: VoiceInputSession?
@@ -325,8 +192,10 @@ struct AgentComposerView: View {
     /// removing the token arms them again.
     @State private var isSuggestionsDismissed = false
     @State private var isDropTargeted = false
+    @State private var addMenuDispatcher = AgentActionMenuDispatcher()
     @Environment(\.themeColors) private var themeColors
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var keyboardPull: CGFloat = 0
 
     private var isToolsKeyboardPresented: Bool {
@@ -349,9 +218,21 @@ struct AgentComposerView: View {
                         statusChrome
                             .padding(.top, isKeyboardPresented ? 16 : 10)
                     }
-                    inputArea
-                        .modifier(ComposerInputReplacement(replacement: inputReplacement ?? liveVoiceRecorder))
-                        .padding(inputAreaInsets)
+                    ComposerOverlayReplacementLayout {
+                        inputArea
+                        if let liveVoiceRecorder {
+                            liveVoiceRecorder
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                                .background(Color.black.opacity(0.001))
+                                .contentShape(Rectangle())
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(
+                        reduceMotion ? nil : .spring(response: 0.266, dampingFraction: 1),
+                        value: showsLiveVoiceRecorder)
+                    .modifier(ComposerInputReplacement(replacement: inputReplacement))
+                    .padding(inputAreaInsets)
 
                     ComposerSwitcherSlot(
                         fallback: switcher,
@@ -375,10 +256,12 @@ struct AgentComposerView: View {
                 .overlay {
                     RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .stroke(composerCardStroke, lineWidth: composerCardStrokeWidth)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: store.voice.isInRecordingMode)
                 }
                 .overlay(alignment: .top) { keyboardGrabber }
                 .composerDropDestination(
-                    isEnabled: ComposerDropPolicy.acceptsDrops(in: inputMode) && offersAttachments,
+                    isEnabled: ComposerDropPolicy.acceptsDrops(in: inputMode)
+                        && offersAttachments && !store.isCommandMode,
                     isTargeted: $isDropTargeted,
                     accept: { store.acceptDrop($0) }
                 )
@@ -391,7 +274,7 @@ struct AgentComposerView: View {
             agentID: switcher.selectedID,
             isFocused: isInputFocused,
             hasDraft: { offersSend && store.canSend },
-            send: { await deliverDraft { await store.send(policy: sendPolicy) } }))
+            send: { await deliverDraft { await store.send(policy: activeSendPolicy) } }))
         .sheet(isPresented: $isVoiceSetupPresented) {
             if let voiceInput {
                 NavigationStack {
@@ -422,9 +305,8 @@ struct AgentComposerView: View {
         .onAppear {
             defer { isOpening = false }
             guard inheritsKeyboardHandoff else { return }
-            // A handoff carries the keyboard up from the screen before. With
-            // none, a hardware keyboard still opens the Agent ready to type.
             let inherits = switcher.selectedID.map { keyboardHandoff.consume($0) } ?? false
+            guard inputReplacement == nil, liveVoiceRecorder == nil else { return }
             guard inherits || opensFocusedOnHardwareKeyboard else { return }
             setKeyboardPresentation(.system)
             isInputFocused = true
@@ -432,11 +314,6 @@ struct AgentComposerView: View {
         .onChange(of: focusRequest) { _, _ in
             // A card still in the input's place keeps the keyboard down.
             if inputReplacement == nil, liveVoiceRecorder == nil { isInputFocused = true }
-        }
-        // The recorder takes the input's place, so the keyboard has nothing
-        // to type into.
-        .onChange(of: store.voice.showsRecorder) { _, shows in
-            if shows { hideKeyboard() }
         }
         .onChange(of: store.voiceFocusRequests) { _, _ in
             guard inputReplacement == nil else { return }
@@ -493,7 +370,7 @@ struct AgentComposerView: View {
     private var keyboardGrabber: some View {
         Capsule()
             .fill(keyboardPull > 0 ? HierarchicalShapeStyle.secondary : .tertiary)
-            .frame(width: 48, height: 5)
+            .frame(width: 80, height: 5)
             .offset(y: AgentComposerKeyboardPull.grabberOffset(translation: keyboardPull))
             .padding(.top, 5 + AgentComposerKeyboardPull.touchOverhang)
             .frame(
@@ -537,6 +414,7 @@ struct AgentComposerView: View {
     private var inputArea: some View {
         VStack(alignment: .leading, spacing: 8) {
             suggestions
+                .modifier(ComposerVoiceCover(isCovered: showsLiveVoiceRecorder))
             if !store.imageAttachments.isEmpty {
                 ComposerImageStrip(
                     attachments: store.imageAttachments,
@@ -544,15 +422,18 @@ struct AgentComposerView: View {
                     onPreview: { previewedImage = $0 },
                     onRetry: { store.retryImageAttachment(id: $0) },
                     onRemove: { store.removeImageAttachment(id: $0) })
+                    .modifier(ComposerVoiceCover(isCovered: showsLiveVoiceRecorder))
             }
             editorRow
             if let failure = latestFailure {
                 failureRow(failure)
+                    .modifier(ComposerVoiceCover(isCovered: showsLiveVoiceRecorder))
             }
             if let unanswered = latestOutcomeUnknown {
                 outcomeUnknownRow(unanswered)
+                    .modifier(ComposerVoiceCover(isCovered: showsLiveVoiceRecorder))
             }
-            if let voiceInput, let failure = store.voice.failure {
+            if let voiceInput, !showsLiveVoiceRecorder, let failure = store.voice.failure {
                 ComposerVoiceFailureRow(
                     failure: failure,
                     retry: { voiceInput.retry(store.voice) },
@@ -561,16 +442,20 @@ struct AgentComposerView: View {
             }
             if let notice = store.notice, notice.route == sendPolicy.route {
                 noticeRow(notice)
+                    .modifier(ComposerVoiceCover(isCovered: showsLiveVoiceRecorder))
             }
             if status == .working, let stopNotice = store.stop.notice {
                 noticeLabel(stopNotice)
                     .accessibilityIdentifier("composer.stop-notice")
+                    .modifier(ComposerVoiceCover(isCovered: showsLiveVoiceRecorder))
             }
             if let leftRunning = store.stop.leftRunning {
                 leftRunningRow(leftRunning)
+                    .modifier(ComposerVoiceCover(isCovered: showsLiveVoiceRecorder))
             }
             if !isCollapsed {
                 actionRow
+                    .modifier(ComposerVoiceCover(isCovered: showsLiveVoiceRecorder))
             }
         }
     }
@@ -611,29 +496,63 @@ struct AgentComposerView: View {
         HStack(spacing: 8) {
             if isCollapsed, offersAddMenu {
                 addMenu
-                    .modifier(ComposerVoiceCover(isCovered: coversEditorRow))
+                    .modifier(ComposerVoiceCover(isCovered: coversEditorRow || showsLiveVoiceRecorder))
             }
-            ZStack(alignment: .topLeading) {
-                AgentComposerTextEditor(
-                    text: store.draft,
-                    selectedRange: store.draftSelection,
-                    onEdit: { store.applyEditorDraft($0, selection: $1) },
-                    isFocused: inputFocus,
-                    keyboardPresentation: keyboardPresentation,
-                    lineLimit: isCollapsed ? 1 : 5,
-                    keyboardHandoffID: keyboardHandoffID,
-                    isKeyboardHandoffCurrent: isKeyboardHandoffCurrent,
-                    onFirstResponderRequest: onFirstResponderRequest,
-                    onKeyboardHandoffSettled: onKeyboardHandoffSettled,
-                    onHardwareReturn: sendDraft,
-                    onComposingChange: { store.setEditorComposing($0) },
-                    onPasteImage: actions.canBegin ? actions.pasteImage : nil)
-                if store.draft.isEmpty {
-                    Text("Message Agent")
+            HStack(alignment: .top, spacing: 6) {
+                if store.isCommandMode {
+                    commandPrefixChip
+                        .modifier(ComposerVoiceCover(isCovered: coversEditorRow || showsLiveVoiceRecorder))
+                }
+                ZStack(alignment: .topLeading) {
+                    AgentComposerTextEditor(
+                        text: store.draft,
+                        selectedRange: store.draftSelection,
+                        onEdit: { store.applyEditorDraft($0, selection: $1) },
+                        isFocused: inputFocus,
+                        keyboardPresentation: keyboardPresentation,
+                        lineLimit: isCollapsed ? 1 : 5,
+                        isMonospaced: store.isCommandMode,
+                        isVisuallyHidden: showsLiveVoiceRecorder,
+                        keyboardHandoffID: keyboardHandoffID,
+                        isKeyboardHandoffCurrent: isKeyboardHandoffCurrent,
+                        onFirstResponderRequest: onFirstResponderRequest,
+                        onKeyboardHandoffSettled: onKeyboardHandoffSettled,
+                        onHardwareReturn: sendDraft,
+                        onHardwareEscape: store.isCommandMode
+                            ? {
+                                withAnimation(
+                                    reduceMotion ? nil : .spring(response: 0.266, dampingFraction: 1)
+                                ) {
+                                    store.setCommandMode(false)
+                                }
+                            }
+                            : nil,
+                        onComposingChange: { store.setEditorComposing($0) },
+                        onPasteImage: (actions.canBegin && !store.isCommandMode) ? actions.pasteImage : nil)
+                    if store.draft.isEmpty {
+                        let _ = dynamicTypeSize
+                        Text(
+                            store.isCommandMode
+                                ? String(localized: "Run shell command…")
+                                : String(localized: "Message Agent")
+                        )
+                        .font(
+                            store.isCommandMode
+                                ? Font(AgentComposerUITextView.typographyMetrics(for: .current).monoFont)
+                                : .body
+                        )
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
-                        .padding(.top, 8)
+                        .contentTransition(.identity)
+                        .padding(
+                            .top,
+                            AgentComposerUITextView.verticalTextInset(
+                                isMonospaced: store.isCommandMode,
+                                traits: .current)
+                        )
                         .allowsHitTesting(false)
+                        .modifier(ComposerVoiceCover(isCovered: coversEditorRow || showsLiveVoiceRecorder))
+                    }
                 }
             }
             .frame(minHeight: 36, alignment: .topLeading)
@@ -641,8 +560,9 @@ struct AgentComposerView: View {
             .modifier(ComposerVoiceCover(isCovered: coversEditorRow))
             if isCollapsed {
                 voiceButton
+                    .modifier(ComposerVoiceCover(isCovered: showsLiveVoiceRecorder))
                 primaryButton
-                    .modifier(ComposerVoiceCover(isCovered: isVoiceBarShown))
+                    .modifier(ComposerVoiceCover(isCovered: isVoiceBarShown || showsLiveVoiceRecorder))
             }
         }
         .overlay(alignment: .leading) {
@@ -653,6 +573,19 @@ struct AgentComposerView: View {
                 }
             }
         }
+    }
+
+    private var commandPrefixChip: some View {
+        Text("!")
+            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 6)
+            .frame(height: 22)
+            .background(Color.accentColor.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .padding(.top, 7)
+            .transition(.opacity)
+            .accessibilityIdentifier("composer.commandPrefix")
     }
 
     /// While folded, the recording bar takes Add's and the draft's place.
@@ -672,7 +605,7 @@ struct AgentComposerView: View {
                 Button("Retry") {
                     Task {
                         await deliverDraft {
-                            await store.retry(failure.id, policy: sendPolicy)
+                            await store.retry(failure.id, policy: activeSendPolicy)
                         }
                     }
                 }
@@ -723,27 +656,16 @@ struct AgentComposerView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
         }
-        // A command outside the menu may still be one the program runs
-        // without a picker, such as Claude Code's /clear. The send still
-        // reads the input box first, and the terminal is one tap away if
-        // the command opens a menu.
         if store.canSendAnyway {
             Button("Send Anyway") {
-                Task { await deliverDraft { await store.sendAnyway(policy: sendPolicy) } }
+                Task { await deliverDraft { await store.sendAnyway(policy: activeSendPolicy) } }
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .accessibilityHint(sendAnywayAccessibilityHint(for: notice.refusal))
+            .accessibilityHint(
+                String(localized: "Sends the message as the terminal would, without Chat's checks")
+            )
             .accessibilityIdentifier("composer.sendAnyway")
-        }
-    }
-
-    private func sendAnywayAccessibilityHint(for refusal: ComposerRefusal) -> String {
-        switch refusal {
-        case .unconfirmedInputBox:
-            String(localized: "Sends the message even though Heeler couldn't confirm the input box is clear")
-        default:
-            String(localized: "Sends the command as typed, though Chat's menu doesn't offer it")
         }
     }
 
@@ -790,6 +712,7 @@ struct AgentComposerView: View {
     private var leadingActions: some View {
         HStack(spacing: 8) {
             if offersAddMenu { addMenu }
+            if supportsCommandMode { commandModeButton }
 
             if let links = linkPresentation {
                 Button {
@@ -830,6 +753,8 @@ struct AgentComposerView: View {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 }
             }
+            .disabled(store.isCommandMode)
+            .opacity(store.isCommandMode ? 0.38 : 1)
         }
     }
 
@@ -837,7 +762,7 @@ struct AgentComposerView: View {
     /// the controls before the mic, and Send or Stop hides in its place so
     /// a tap meant for the mic cannot send or interrupt.
     private var isVoiceBarShown: Bool {
-        voiceInput != nil && inputMode == .composer && store.voice.isBusy
+        voiceInput != nil && inputMode == .composer && store.voice.isBusy && !store.voice.showsRecorder
     }
 
     private var voiceBar: some View {
@@ -854,27 +779,75 @@ struct AgentComposerView: View {
     }
 
     private var addMenu: some View {
-        Menu {
-            AgentActionMenuContent(
-                actions: actions,
-                sections: AgentActionMenuPolicy.composerAddSections)
+        let snapshot = AgentActionMenuSnapshot(
+            actions: actions, sections: AgentActionMenuPolicy.composerAddSections)
+        let isCommandMode = store.isCommandMode
+        let tint = secondaryActionTint
+        let dispatcher = addMenuDispatcher
+        dispatcher.update(actions: actions)
+        return KeyedContent(key: ComposerAddMenuKey(snapshot: snapshot, isCommandMode: isCommandMode)) {
+            Menu {
+                AgentActionMenuContent(snapshot: snapshot, dispatcher: dispatcher)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 32, height: 32)
+                    .background(tint.opacity(0.14), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(.circle)
+                    .accessibilityLabel("Add")
+            }
+            .buttonStyle(.plain)
+            .disabled(isCommandMode)
+            .opacity(isCommandMode ? 0.38 : 1)
+            .accessibilityHint("Adds an image, a file, a skill or a snippet to the draft")
+        }
+        .equatable()
+    }
+
+    private var isCommandModeDisabled: Bool {
+        status == .blocked || !store.isConnectionAvailable
+    }
+
+    private var commandModeButton: some View {
+        let isActive = store.isCommandMode
+        return Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.266, dampingFraction: 1)) {
+                store.toggleCommandMode()
+            }
         } label: {
-            Image(systemName: "plus")
+            Image(systemName: "exclamationmark")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(secondaryActionTint)
+                .foregroundStyle(isActive ? Color.white : secondaryActionTint)
                 .frame(width: 32, height: 32)
-                .background(secondaryActionTint.opacity(0.14), in: Circle())
+                .background(
+                    isActive ? Color.accentColor : secondaryActionTint.opacity(0.14),
+                    in: Circle())
                 .frame(width: 44, height: 44)
                 .contentShape(.circle)
-                .accessibilityLabel("Add")
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Adds an image, a file, a skill or a snippet to the draft")
+        .disabled(isCommandModeDisabled)
+        .opacity(isCommandModeDisabled ? 0.38 : 1)
+        .accessibilityLabel(
+            isActive
+                ? String(localized: "Exit Command Mode")
+                : String(localized: "Command Mode"))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityIdentifier("composer.commandMode")
+    }
+
+    private var activeSendPolicy: ComposerDeliveryPolicy {
+        if store.isCommandMode, let commandSendPolicy {
+            return commandSendPolicy()
+        }
+        return sendPolicy
     }
 
     private func sendDraft() {
         guard offersSend else { return }
-        Task { await deliverDraft { await store.send(policy: sendPolicy) } }
+        Task { await deliverDraft { await store.send(policy: activeSendPolicy) } }
     }
 
     /// Send, or Stop while the Agent works and the draft is blank.
@@ -885,6 +858,8 @@ struct AgentComposerView: View {
             case .send:
                 AgentComposerSendButton(
                     isEnabled: store.canSend,
+                    isLoading: store.isConnectionRecovering,
+                    isCommandMode: store.isCommandMode,
                     accessibilityHint: store.sendAccessibilityHint
                 ) {
                     sendDraft()
@@ -942,6 +917,10 @@ struct AgentComposerView: View {
             keyboardIsLeaving: keyboardIsLeaving)
     }
 
+    private var showsLiveVoiceRecorder: Bool {
+        liveVoiceRecorder != nil
+    }
+
     /// Streaming Voice Input in the input's place, from the first tap until
     /// its text lands in the draft (ADR 0043).
     private var liveVoiceRecorder: AnyView? {
@@ -982,7 +961,7 @@ struct AgentComposerView: View {
     /// skill sources at all. Prefixes ride the skills and their catalog, not
     /// the Composer.
     private var suggestionTrigger: SkillSuggestionTrigger? {
-        guard let skills else { return nil }
+        guard !store.isCommandMode, let skills else { return nil }
         return SkillSuggestionTrigger.detect(
             draft: store.draft, prefixes: skills.triggerPrefixes)
     }
@@ -1060,7 +1039,8 @@ struct AgentComposerView: View {
 
     /// The `/` menu's matches for the draft, while it is open.
     private var commandSuggestions: [ChatCommand]? {
-        guard let commandMenu,
+        guard !store.isCommandMode,
+            let commandMenu,
             let matches = ChatCommandMenu.suggestions(for: store.draft, in: commandMenu),
             !matches.isEmpty
         else { return nil }
@@ -1127,13 +1107,16 @@ struct AgentComposerView: View {
     /// Red while On Device records, so recording mode reads at a glance.
     private var composerCardStroke: Color {
         if store.voice.isInRecordingMode { return Color(uiColor: .systemRed) }
-        return dropHighlight.usesAccentStroke
-            ? Color.accentColor.opacity(0.72)
-            : Color.secondary.opacity(0.16)
+        if dropHighlight.usesAccentStroke { return Color.accentColor.opacity(0.72) }
+        if store.isCommandMode { return Color.accentColor.opacity(0.65) }
+        return Color.secondary.opacity(0.16)
     }
 
     private var composerCardStrokeWidth: CGFloat {
-        store.voice.isInRecordingMode ? 1.5 : dropHighlight.strokeWidth
+        if store.voice.isInRecordingMode { return 1.5 }
+        if dropHighlight.usesAccentStroke { return dropHighlight.strokeWidth }
+        if store.isCommandMode { return 1 }
+        return dropHighlight.strokeWidth
     }
 
 }
@@ -1330,38 +1313,54 @@ private struct AgentComposerSkillSuggestions: View {
 
 struct AgentComposerSendButton: View {
     let isEnabled: Bool
+    var isLoading = false
+    var isCommandMode = false
     var accessibilityHint: String = String(localized: "Delivers the complete draft to the Agent")
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "arrow.up")
-                .font(.system(size: 15, weight: .bold))
-                .frame(width: 18, height: 18)
+            ZStack {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Color(uiColor: .secondaryLabel))
+                } else {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 15, weight: .bold))
+                }
+            }
+            .frame(width: 18, height: 18)
         }
-        .buttonStyle(AgentComposerSendButtonStyle())
-        .disabled(!isEnabled)
-        .accessibilityLabel("Send")
+        .buttonStyle(AgentComposerSendButtonStyle(isCommandMode: isCommandMode))
+        .disabled(!isEnabled || isLoading)
+        .accessibilityLabel(isCommandMode ? String(localized: "Run Command") : String(localized: "Send"))
         .accessibilityHint(accessibilityHint)
     }
 }
 
 struct AgentComposerSendButtonStyle: ButtonStyle {
+    var isCommandMode = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(
-                Color(uiColor: isEnabled ? .systemBackground : .secondaryLabel))
+            .foregroundStyle(foregroundColor)
             .frame(width: 32, height: 32)
-            .background(
-                isEnabled
-                    ? Color(uiColor: .label)
-                    : Color(uiColor: .label).opacity(0.12),
-                in: Circle())
+            .background(backgroundColor, in: Circle())
             .frame(width: 44, height: 44)
             .opacity(configuration.isPressed && isEnabled ? 0.72 : 1)
             .contentShape(.circle)
+    }
+
+    private var foregroundColor: Color {
+        guard isEnabled else { return Color(uiColor: .secondaryLabel) }
+        return isCommandMode ? .white : Color(uiColor: .systemBackground)
+    }
+
+    private var backgroundColor: Color {
+        guard isEnabled else { return Color(uiColor: .label).opacity(0.12) }
+        return isCommandMode ? Color.accentColor : Color(uiColor: .label)
     }
 }
 
@@ -1482,6 +1481,25 @@ private struct AgentComposerStopButtonStyle: ButtonStyle {
     }
 }
 
+private struct ComposerOverlayReplacementLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        if subviews.count > 1 {
+            return subviews[1].sizeThatFits(proposal)
+        }
+        if let first = subviews.first {
+            return first.sizeThatFits(proposal)
+        }
+        return .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let childProposal = ProposedViewSize(bounds.size)
+        for subview in subviews {
+            subview.place(at: bounds.origin, anchor: .topLeading, proposal: childProposal)
+        }
+    }
+}
+
 /// Puts another view in the input's place. The draft lives in the store,
 /// so it comes back with the input.
 private struct ComposerInputReplacement: ViewModifier {
@@ -1501,11 +1519,14 @@ private struct AgentComposerTextEditor: UIViewRepresentable {
     /// How many lines show before the draft scrolls; one folds it to its
     /// first line.
     let lineLimit: Int
+    var isMonospaced = false
+    var isVisuallyHidden = false
     let keyboardHandoffID: UUID?
     let isKeyboardHandoffCurrent: (UUID) -> Bool
     let onFirstResponderRequest: (UUID, Bool) -> Void
     let onKeyboardHandoffSettled: (UUID) -> Void
     let onHardwareReturn: () -> Void
+    var onHardwareEscape: (() -> Void)? = nil
     /// Whether the input method holds marked text, which a draft write
     /// from the store would destroy.
     let onComposingChange: (Bool) -> Void
@@ -1524,13 +1545,13 @@ private struct AgentComposerTextEditor: UIViewRepresentable {
         let textView = AgentComposerUITextView()
         textView.delegate = context.coordinator
         textView.backgroundColor = .clear
-        textView.font = .preferredFont(forTextStyle: .body)
         textView.adjustsFontForContentSizeCategory = true
-        textView.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
         textView.textContainer.lineFragmentPadding = 0
-        textView.accessibilityLabel = String(localized: "Message the Agent")
+        textView.updateMonospaced(isMonospaced)
+        textView.updateVisuallyHidden(isVisuallyHidden)
         textView.onKeyboardHandoffSettled = onKeyboardHandoffSettled
         textView.onHardwareReturn = onHardwareReturn
+        textView.onHardwareEscape = onHardwareEscape
         textView.onPasteImage = onPasteImage
         return textView
     }
@@ -1538,6 +1559,8 @@ private struct AgentComposerTextEditor: UIViewRepresentable {
     func updateUIView(_ textView: AgentComposerUITextView, context: Context) {
         context.coordinator.onEdit = onEdit
         context.coordinator.onComposingChange = onComposingChange
+        textView.updateMonospaced(isMonospaced)
+        textView.updateVisuallyHidden(isVisuallyHidden)
         if textView.text != text {
             textView.text = text
         }
@@ -1548,6 +1571,7 @@ private struct AgentComposerTextEditor: UIViewRepresentable {
         textView.updateKeyboard(presentation: keyboardPresentation)
         textView.onKeyboardHandoffSettled = onKeyboardHandoffSettled
         textView.onHardwareReturn = onHardwareReturn
+        textView.onHardwareEscape = onHardwareEscape
         textView.onPasteImage = onPasteImage
         let shouldFocus = isFocused
         let coordinator = context.coordinator
@@ -1594,11 +1618,20 @@ private struct AgentComposerTextEditor: UIViewRepresentable {
         guard let width = proposal.width else { return nil }
         let span = PerfTrace.begin("chat.composer.size")
         defer { PerfTrace.end(span) }
+        let minimumHeight = uiView.bodySingleLineHeight
+        if uiView.text.isEmpty {
+            if uiView.isScrollEnabled {
+                uiView.isScrollEnabled = false
+            }
+            return CGSize(width: width, height: minimumHeight)
+        }
         let measured = uiView.draftSize(fitting: width)
-        let maximumHeight = uiView.draftLineHeight * CGFloat(lineLimit)
-            + uiView.textContainerInset.top
-            + uiView.textContainerInset.bottom
-        let height = min(max(36, measured.height), maximumHeight)
+        let maximumHeight = max(
+            minimumHeight,
+            uiView.draftLineHeight * CGFloat(lineLimit)
+                + uiView.textContainerInset.top
+                + uiView.textContainerInset.bottom)
+        let height = min(max(minimumHeight, measured.height), maximumHeight)
         // Written only when it changes: SwiftUI asks for this size many
         // times a layout, and the write alone has the text view lay out.
         let scrolls = lineLimit > 1 && measured.height > maximumHeight
@@ -1707,6 +1740,7 @@ final class AgentComposerUITextView: UITextView {
 
     private lazy var suppressedSoftKeyboard = TerminalSuppressedSoftKeyboardView()
     private var keyboardPresentation: AgentComposerKeyboardPresentation = .hidden
+    private var needsInputViewReload = false
     var onKeyboardHandoffSettled: ((UUID) -> Void)?
     private var activeKeyboardHandoffID: UUID?
     private var isRequestingKeyboardHandoff = false
@@ -1720,9 +1754,11 @@ final class AgentComposerUITextView: UITextView {
     private var laidOutHeight: CGFloat = 0
     /// Sends the draft for a hardware Return, the way the Send button does.
     var onHardwareReturn: (() -> Void)?
-    /// Stages the clipboard's image or video. A text view takes only text, so
-    /// without it a paste of media from the edit menu or keyboard does nothing.
+    var onHardwareEscape: (() -> Void)?
     var onPasteImage: (() -> Void)?
+    private var isMonospaced = false
+    private var hasAppliedTypography = false
+    private var isVisuallyHidden = false
 
     private var pastesAttachment: Bool {
         let board = UIPasteboard.general
@@ -1752,6 +1788,7 @@ final class AgentComposerUITextView: UITextView {
     /// Return presses taken for sending. Their releases stay here too, and
     /// UIKit's own new line for them is refused (see `acceptsReplacement`).
     private var sendingReturnPresses: Set<ObjectIdentifier> = []
+    private var consumedEscapePresses: Set<ObjectIdentifier> = []
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -1773,6 +1810,14 @@ final class AgentComposerUITextView: UITextView {
                    hasMarkedText: markedTextRange != nil)
             {
                 beginHardwareReturn(token: ObjectIdentifier(press))
+            } else if let key = press.key,
+                let onHardwareEscape,
+                key.keyCode == .keyboardEscape,
+                markedTextRange == nil,
+                key.modifierFlags.isDisjoint(with: [.shift, .alternate, .control, .command])
+            {
+                consumedEscapePresses.insert(ObjectIdentifier(press))
+                onHardwareEscape()
             } else {
                 forwarded.insert(press)
             }
@@ -1782,13 +1827,23 @@ final class AgentComposerUITextView: UITextView {
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        let forwarded = presses.filter { !endHardwareReturn(token: ObjectIdentifier($0)) }
+        let forwarded = presses.filter {
+            let token = ObjectIdentifier($0)
+            let wasReturn = endHardwareReturn(token: token)
+            let wasEscape = consumedEscapePresses.remove(token) != nil
+            return !wasReturn && !wasEscape
+        }
         guard !forwarded.isEmpty else { return }
         super.pressesEnded(forwarded, with: event)
     }
 
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        let forwarded = presses.filter { !endHardwareReturn(token: ObjectIdentifier($0)) }
+        let forwarded = presses.filter {
+            let token = ObjectIdentifier($0)
+            let wasReturn = endHardwareReturn(token: token)
+            let wasEscape = consumedEscapePresses.remove(token) != nil
+            return !wasReturn && !wasEscape
+        }
         guard !forwarded.isEmpty else { return }
         super.pressesCancelled(forwarded, with: event)
     }
@@ -1818,7 +1873,9 @@ final class AgentComposerUITextView: UITextView {
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned {
+            needsInputViewReload = false
             sendingReturnPresses.removeAll()
+            consumedEscapePresses.removeAll()
         }
         return resigned
     }
@@ -1828,6 +1885,7 @@ final class AgentComposerUITextView: UITextView {
         applyComposerInputTraits()
         installKeyboardObservers()
         installDraftObserver()
+        installTypographyTraitObserver()
     }
 
     required init?(coder: NSCoder) {
@@ -1835,6 +1893,155 @@ final class AgentComposerUITextView: UITextView {
         applyComposerInputTraits()
         installKeyboardObservers()
         installDraftObserver()
+        installTypographyTraitObserver()
+    }
+
+    struct TypographyMetrics {
+        let bodyFont: UIFont
+        let monoFont: UIFont
+        let scale: CGFloat
+        let bodySingleLineHeight: CGFloat
+        let monoVerticalExtraInset: CGFloat
+        let bodyLineHeight: CGFloat
+        let monoLineHeight: CGFloat
+    }
+
+    private static var cachedTypography: TypographyMetrics?
+
+    static func verticalTextInset(isMonospaced: Bool, traits: UITraitCollection) -> CGFloat {
+        8 + (isMonospaced ? typographyMetrics(for: traits).monoVerticalExtraInset : 0)
+    }
+
+    static func typographyMetrics(for traitCollection: UITraitCollection) -> TypographyMetrics {
+        let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+        let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2
+        if let cached = Self.cachedTypography, cached.bodyFont == body, cached.scale == scale {
+            return cached
+        }
+        let mono = UIFontMetrics(forTextStyle: .body).scaledFont(
+            for: .monospacedSystemFont(ofSize: 15, weight: .regular),
+            compatibleWith: traitCollection)
+        let probe = UITextView()
+        probe.textContainer.lineFragmentPadding = 0
+        probe.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        let fitting = CGSize(width: CGFloat(200), height: CGFloat.greatestFiniteMagnitude)
+        probe.font = body
+        probe.text = ""
+        let bodyEmpty = probe.sizeThatFits(fitting).height
+        probe.text = "Ag"
+        let bodySample = probe.sizeThatFits(fitting).height
+        let bodyHeight = max(bodyEmpty, bodySample)
+        probe.font = mono
+        probe.text = ""
+        let monoEmpty = probe.sizeThatFits(fitting).height
+        probe.text = "Ag"
+        let monoSample = probe.sizeThatFits(fitting).height
+        let monoHeight = max(monoEmpty, monoSample)
+        let extra = (max(0, (bodyHeight - monoHeight) / 2) * scale).rounded(.down) / scale
+        let metrics = TypographyMetrics(
+            bodyFont: body,
+            monoFont: mono,
+            scale: scale,
+            bodySingleLineHeight: max(36, bodyHeight),
+            monoVerticalExtraInset: extra,
+            bodyLineHeight: Self.measuredLineHeight(for: body, scale: scale),
+            monoLineHeight: Self.measuredLineHeight(for: mono, scale: scale))
+        Self.cachedTypography = metrics
+        return metrics
+    }
+
+    private static func measuredLineHeight(for font: UIFont, scale: CGFloat) -> CGFloat {
+        func pitch(_ sample: String) -> CGFloat {
+            func height(_ text: String) -> CGFloat {
+                NSAttributedString(string: text, attributes: [.font: font]).boundingRect(
+                    with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
+                ).height
+            }
+            return height(sample + "\n" + sample) - height(sample)
+        }
+        return (max(font.lineHeight, pitch("Ag"), pitch("中")) * scale).rounded(.up) / scale
+    }
+
+    private func installTypographyTraitObserver() {
+        registerForTraitChanges([
+            UITraitPreferredContentSizeCategory.self,
+            UITraitDisplayScale.self,
+        ]) { (self: Self, _: UITraitCollection) in
+            self.applyTypography()
+        }
+    }
+
+    private func typographyMetrics() -> TypographyMetrics {
+        Self.typographyMetrics(for: traitCollection)
+    }
+
+    var bodySingleLineHeight: CGFloat {
+        typographyMetrics().bodySingleLineHeight
+    }
+
+    func updateMonospaced(_ monospaced: Bool) {
+        if hasAppliedTypography, monospaced == isMonospaced { return }
+        isMonospaced = monospaced
+        applyTypography()
+    }
+
+    func updateVisuallyHidden(_ hidden: Bool) {
+        guard isVisuallyHidden != hidden else { return }
+        isVisuallyHidden = hidden
+        applyVisualVisibility()
+    }
+
+    private func applyVisualVisibility() {
+        let textColor: UIColor = isVisuallyHidden ? .clear : .label
+        if self.textColor != textColor {
+            self.textColor = textColor
+        }
+        var attrs = typingAttributes
+        if (attrs[.foregroundColor] as? UIColor) != textColor {
+            attrs[.foregroundColor] = textColor
+            typingAttributes = attrs
+        }
+        let targetTint: UIColor? = isVisuallyHidden ? .clear : nil
+        if tintColor != targetTint {
+            tintColor = targetTint
+        }
+        showsVerticalScrollIndicator = !isVisuallyHidden
+        showsHorizontalScrollIndicator = !isVisuallyHidden
+        accessibilityElementsHidden = isVisuallyHidden
+    }
+
+    private func applyTypography() {
+        hasAppliedTypography = true
+        let metrics = typographyMetrics()
+        let targetFont = isMonospaced ? metrics.monoFont : metrics.bodyFont
+        let verticalInset: CGFloat = 8 + (isMonospaced ? metrics.monoVerticalExtraInset : 0)
+        let targetInset = UIEdgeInsets(top: verticalInset, left: 0, bottom: verticalInset, right: 0)
+        let targetLabel = isMonospaced
+            ? String(localized: "Shell command")
+            : String(localized: "Message the Agent")
+        if accessibilityLabel != targetLabel {
+            accessibilityLabel = targetLabel
+        }
+        var changed = false
+        if font != targetFont {
+            font = targetFont
+            changed = true
+        }
+        if (typingAttributes[.font] as? UIFont) != targetFont {
+            var attrs = typingAttributes
+            attrs[.font] = targetFont
+            typingAttributes = attrs
+            changed = true
+        }
+        if textContainerInset != targetInset {
+            textContainerInset = targetInset
+            changed = true
+        }
+        applyVisualVisibility()
+        if changed {
+            invalidateIntrinsicContentSize()
+        }
     }
 
     /// The draft is local text until Send, so it autocorrects and spell
@@ -1922,20 +2129,14 @@ final class AgentComposerUITextView: UITextView {
     /// body font, so a limit counted in body lines cut its lines short.
     var draftLineHeight: CGFloat {
         guard let font else { return 20 }
+        let metrics = typographyMetrics()
+        if font == metrics.bodyFont { return metrics.bodyLineHeight }
+        if font == metrics.monoFont { return metrics.monoLineHeight }
         let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2
         if let lineHeight, lineHeight.font == font, lineHeight.scale == scale {
             return lineHeight.height
         }
-        func pitch(_ sample: String) -> CGFloat {
-            func height(_ text: String) -> CGFloat {
-                NSAttributedString(string: text, attributes: [.font: font]).boundingRect(
-                    with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
-                ).height
-            }
-            return height(sample + "\n" + sample) - height(sample)
-        }
-        let height = (max(font.lineHeight, pitch("Ag"), pitch("中")) * scale).rounded(.up) / scale
+        let height = Self.measuredLineHeight(for: font, scale: scale)
         lineHeight = (font, scale, height)
         return height
     }
@@ -2040,15 +2241,22 @@ final class AgentComposerUITextView: UITextView {
         keyboardPresentation = presentation
         let previousInputView = inputView
         switch presentation {
-        case .hidden, .tools:
+        case .tools:
             inputView = suppressedSoftKeyboard
-        case .system:
+        case .hidden, .system:
             inputView = nil
         }
-        guard isFirstResponder, inputView !== previousInputView else { return }
-        // On iPad the tools dock resigns instead (see `toolsDockReleasesFocus`);
-        // reloading here would flash the suppressed keyboard's toolbar first.
-        if presentation == .tools, Self.toolsDockReleasesFocus { return }
+        guard isFirstResponder else {
+            needsInputViewReload = false
+            return
+        }
+        let inputViewChanged = inputView !== previousInputView
+        guard inputViewChanged || needsInputViewReload else { return }
+        if presentation == .hidden || (presentation == .tools && Self.toolsDockReleasesFocus) {
+            needsInputViewReload = true
+            return
+        }
+        needsInputViewReload = false
         UIView.performWithoutAnimation {
             reloadInputViews()
         }

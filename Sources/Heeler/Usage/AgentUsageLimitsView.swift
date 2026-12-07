@@ -17,6 +17,7 @@ struct AgentUsageLimitsView: View {
     /// The Usage Limits sheet names the section itself.
     var showsTitle = true
     var style = Style.detailed
+    var isRefreshing = false
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -27,14 +28,30 @@ struct AgentUsageLimitsView: View {
         }
     }
 
+    private func hasLiveWindow(now: Date) -> Bool {
+        (limits.windows ?? []).contains { window in
+            !window.expired && window.usedPercent != nil
+                && date(window.resetsAt).map { $0 > now } != false
+        }
+    }
+
     private func content(now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let showsLoading = (limits.state == "unavailable" && limits.reason == "notReadYet")
+            || (isRefreshing && limits.state != "disabled" && !limits.isKnownUnavailable
+                && !((limits.state == "ok" || limits.state == "throttled") && hasLiveWindow(now: now)))
+        return VStack(alignment: .leading, spacing: 8) {
             if showsTitle {
                 Text("Usage Limits").font(.subheadline.weight(.semibold))
             }
-            if limits.state == "ok" || limits.state == "throttled" {
+            if showsLoading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Reading Usage Limits…")
+                }
+                .font(.subheadline).foregroundStyle(.secondary)
+            } else if limits.state == "ok" || limits.state == "throttled" {
                 if limits.state == "throttled" {
-                    Text("Last reading · \(retrySummary)")
+                    Text("Last reading · \(retrySummary(now: now))")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -65,13 +82,6 @@ struct AgentUsageLimitsView: View {
                         }
                     }
                 }
-            } else if limits.state == "unavailable" && limits.reason == "notReadYet" {
-                // Readings follow the Token Usage scan; nothing is known yet.
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("Reading Usage Limits…")
-                }
-                .font(.subheadline).foregroundStyle(.secondary)
             } else {
                 Text(unavailableMessage)
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -217,24 +227,11 @@ struct AgentUsageLimitsView: View {
     nonisolated static func windowName(
         _ window: AgentUsageReport.Program.UsageLimits.Window, program: String
     ) -> String {
-        if let label = window.label, !label.isEmpty { return label }
-        if program == "claude" {
-            switch window.id {
-            case "sevenDayOpus": return String(localized: "Weekly · Opus")
-            case "sevenDaySonnet": return String(localized: "Weekly · Sonnet")
-            default: break
-            }
-        }
-        guard let minutes = window.durationMinutes, minutes > 0 else { return String(localized: "Usage window") }
-        if minutes == 10_080 { return String(localized: "Weekly") }
-        if minutes == 1_440 { return String(localized: "Daily") }
-        if minutes.isMultiple(of: 1_440) { return String(localized: "\(minutes / 1_440)-day") }
-        if minutes.isMultiple(of: 60) { return String(localized: "\(minutes / 60)-hour") }
-        return String(localized: "\(minutes)-minute")
+        AgentUsageLimitsCopy.windowName(window, program: program)
     }
 
-    private var retrySummary: String {
-        guard let retry = date(limits.retryAt) else { return String(localized: "Waiting to retry") }
+    private func retrySummary(now: Date) -> String {
+        guard let retry = date(limits.retryAt), retry > now else { return String(localized: "Waiting to retry") }
         return String(localized: "Retry after \(timestamp(retry))")
     }
 
@@ -242,32 +239,27 @@ struct AgentUsageLimitsView: View {
 
     private var unavailableMessage: String { Self.unavailableMessage(limits, program: program) }
 
-    /// Why a program's Usage Limits have no windows to show.
     nonisolated static func unavailableMessage(
         _ limits: AgentUsageReport.Program.UsageLimits, program: String
     ) -> String {
-        let programName = AgentUsageReport.Program.displayName(for: program)
-        if limits.state == "disabled" { return String(localized: "Usage Limits are off.") }
-        switch limits.reason {
-        case "programMissing": return String(localized: "\(programName) is not installed or cannot run on this Host.")
-        case "programTooOld": return String(localized: "Update \(programName) on this Host to read Usage Limits.")
-        case "notSignedIn": return String(localized: "Sign in to \(programName) on this Host to read Usage Limits.")
-        case "noPlanLimits": return String(localized: "This sign-in has no plan Usage Limits.")
-        case "singleSignIn":
-            return String(localized: "\(programName) signs in once per Host; Usage Limits are shown on the Default Account.")
-        case "keychainUnavailable":
-            return String(localized: "\(programName) could not use this Mac’s keychain. Start Herdr from a terminal on the Mac, then refresh.")
-        case AgentUsageReport.Program.UsageLimits.keychainNeedsUserLogin:
-            return String(localized: "\(programName)’s Usage Limits need your own login on this Mac. The Host Helper and SSH cannot reach its login keychain.")
-        default: return String(localized: "Usage Limits could not be read. Try refreshing.")
-        }
+        AgentUsageLimitsCopy.unavailableMessage(limits, program: program)
     }
+
+    private static var relativeFormatters: [String: RelativeDateTimeFormatter] = [:]
 
     private func sourceSummary(now: Date) -> String? {
         guard let observed = date(limits.observedAt) else { return nil }
-        let relative = RelativeDateTimeFormatter()
-        relative.locale = locale
-        relative.unitsStyle = .full
+        let localeID = locale.identifier
+        let relative: RelativeDateTimeFormatter
+        if let cached = Self.relativeFormatters[localeID] {
+            relative = cached
+        } else {
+            let created = RelativeDateTimeFormatter()
+            created.locale = locale
+            created.unitsStyle = .full
+            Self.relativeFormatters[localeID] = created
+            relative = created
+        }
         let age = relative.localizedString(for: observed, relativeTo: now)
         if limits.source == "lastSession" {
             return String(localized: "Last session · as of \(timestamp(observed)) (\(age))")
@@ -282,12 +274,7 @@ struct AgentUsageLimitsView: View {
     private func date(_ value: String?) -> Date? { Self.date(value) }
 
     nonisolated static func date(_ value: String?) -> Date? {
-        guard let value else { return nil }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let result = formatter.date(from: value) { return result }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: value)
+        AgentUsageLimitsCopy.date(value)
     }
 }
 

@@ -22,7 +22,8 @@ struct QuestionFormCard: View {
         // Options already checked in the terminal stay checked.
         let shown = card.dialog.options.filter { $0.role == .answer }
         let checked = Set(shown.indices.filter { card.dialog.focus.checked.contains(shown[$0].ordinal) })
-        _draft = State(initialValue: QuestionFormDraft(form: form, checked: checked))
+        let typed = form.questions.indices.map { store.typedAnswer(field: $0, on: card) }
+        _draft = State(initialValue: QuestionFormDraft(form: form, checked: checked, typed: typed))
     }
 
     private var question: ChatQuestion { draft.question }
@@ -69,6 +70,11 @@ struct QuestionFormCard: View {
                     asideTitle: chat?.label, aside: chatInstead)
             }
         }
+        .onChange(of: draft.texts) { old, new in
+            for index in new.indices where !old.indices.contains(index) || old[index] != new[index] {
+                store.keepTypedAnswer(new[index], field: index, on: card)
+            }
+        }
     }
 
     private var prompt: some View {
@@ -78,7 +84,7 @@ struct QuestionFormCard: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
             }
-            Text(verbatim: question.text)
+            BlockedPathText(question.text)
                 .font(.body.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
         }

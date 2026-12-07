@@ -205,6 +205,7 @@ struct AgentTerminalView: View {
     private let showChanges: (() -> Void)?
     /// Opens Files over this screen; nil hides the menu entry.
     private let showFiles: (() -> Void)?
+    private let showArtifacts: (() -> Void)?
     /// Opens Changes for a Worktree directory after its sheet has dismissed.
     private let showWorktreeChanges: ((String) -> Void)?
     /// Swaps this screen for Chat in place; nil for an Agent without Chat,
@@ -226,23 +227,19 @@ struct AgentTerminalView: View {
     private let chatDepartures: AgentChatDepartures<AgentDeparture>?
 
     /// Another Agent's screen this one leaves for: one picked in the switcher
-    /// strip or started from the new-agent sheet, or an Agent row picked in
-    /// the Workspace drawer.
+    /// strip or started from the new-agent sheet.
     enum AgentDeparture: Equatable {
         case switched(ConsoleAgent.ID)
-        case drawer(ConsoleTerminal, agentID: ConsoleAgent.ID)
 
         var agentID: ConsoleAgent.ID {
             switch self {
-            case .switched(let id), .drawer(_, agentID: let id): id
+            case .switched(let id): id
             }
         }
     }
 
-    /// Bumped to put the Composer's keyboard away.
     @State private var composerKeyboardDismissRequest = 0
-    /// Follows the Agent's own session file for the usage strip (#325).
-    @State private var sessionUsage = AgentSessionUsageStore()
+    private let sessionUsage: AgentSessionUsageStore
     @State private var attach: AgentAttachStore
 
     /// Nil for agent kinds without a skills source catalog.
@@ -277,11 +274,14 @@ struct AgentTerminalView: View {
     @State private var directKeyboardIntent = DirectInputKeyboardIntent()
     @State private var sharedModals = AgentSurfaceModalState()
     @State private var isConfirmingClose = false
-    @State private var closeRequest = AgentCloseRequest.closeAgent
+    @State private var closeRequest = AgentCloseRequest.closeAgent(losing: [])
     @State private var isShowingWorktree = false
     @State private var worktreeStore: WorktreeDetailStore?
     @State private var worktreeChangesHandoff = WorktreeChangesHandoff()
     @State private var attachLinksOrigin: AttachLinksOrigin?
+    @State private var certProfileStore = SSHCertificateProfileStore.shared
+    @State private var certRenewal = SSHCertificateRenewalController()
+    @State private var pendingCertRetry = false
     @Environment(\.themeAppearance) private var themeAppearance
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -298,8 +298,8 @@ struct AgentTerminalView: View {
     /// Folded until the user shows it, so it covers no output by default,
     /// then remembered across Agents as a reading preference.
     @AppStorage("agent.back-header-expanded") private var isBackHeaderExpanded = false
-    /// The Workspace drawer's panel, while the back header's menu owns it.
-    @State private var isHeaderDrawerOpen = false
+    @State private var isShowingTerminalOverview = false
+    @State private var terminalOverviewKeyboard: TerminalKeyboardMode?
     /// Where a terminal that keeps its own size, a Rex Agent's, shows the
     /// notice that another device set it (ADR 0053): away from where the
     /// output ends.
@@ -348,6 +348,7 @@ struct AgentTerminalView: View {
         openTerminal: @escaping () -> Void = {},
         showChanges: (() -> Void)? = nil,
         showFiles: (() -> Void)? = nil,
+        showArtifacts: (() -> Void)? = nil,
         showWorktreeChanges: ((String) -> Void)? = nil,
         showChat: (() -> Void)? = nil,
         session: AgentComposerSession,
@@ -379,6 +380,7 @@ struct AgentTerminalView: View {
         self.openTerminal = openTerminal
         self.showChanges = showChanges
         self.showFiles = showFiles
+        self.showArtifacts = showArtifacts
         self.showWorktreeChanges = showWorktreeChanges
         self.showChat = showChat
         self.session = session
@@ -387,6 +389,7 @@ struct AgentTerminalView: View {
         self.onRetainDeparture = onRetainDeparture
         self.workspaceDrawer = workspaceDrawer
         self.chatDepartures = chatDepartures
+        self.sessionUsage = console.sessionUsageStore(for: agent.id)
         _attach = State(
             initialValue: attachStore ?? AgentAttachStore(
                 target: agent.agent.paneID,
@@ -400,7 +403,10 @@ struct AgentTerminalView: View {
         _skillsStore = State(initialValue: Self.makeSkillsStore(for: agent, console: console))
         _messageJump = State(
             initialValue: AgentMessageJumpWiring(
-                profile: .forAgentKind(agent.agent.kind)))
+                profile: .forAgentKind(agent.agent.kind),
+                measuredRTT: { [console, hostID = agent.hostID] in
+                    console.hostLatencies[hostID]
+                }))
     }
 
     /// What every Skills entry here reads: nil hides them, the Keys keyboard's
@@ -434,30 +440,17 @@ struct AgentTerminalView: View {
         }
     }
 
-    /// Follows the Agent's session file for the usage strip (#325).
-    ///
-    /// The interval is deliberately unhurried: the figures are a running total
-    /// a reader glances at, not a live meter, and every refresh costs a round
-    /// trip. An Agent with no session file on the Host clears the strip and
-    /// stops, so nothing polls for a figure that cannot arrive.
     private struct SessionUsageFollowKey: Equatable {
         let agentID: ConsoleAgent.ID
         let kind: String
         let path: String?
         let isActive: Bool
         let isConnected: Bool
-    }
-
-    private var sessionUsageFollowKey: SessionUsageFollowKey {
-        SessionUsageFollowKey(
-            agentID: agent.id,
-            kind: agent.agent.kind,
-            path: agent.sessionFilePath,
-            isActive: agent.agent.status == .working || agent.agent.status == .blocked,
-            isConnected: console.hostStatuses[agent.hostID] == .connected)
+        let isLive: Bool
     }
 
     private func followSessionUsage() async {
+        guard attach.terminalStatus == .live else { return }
         let path: String?
         if let direct = agent.sessionFilePath {
             path = direct
@@ -472,13 +465,21 @@ struct AgentTerminalView: View {
         let read = console.sessionFileReader(for: agent.hostID)
         let resolveContextWindow = console.modelContextWindowResolver(for: agent.hostID)
         while !Task.isCancelled {
+            let isWeakLink = console.hostLatencies[agent.hostID].map { $0 > Self.weakUsageLatencyThreshold } ?? false
+            let chunkBytes = isWeakLink
+                ? AgentSessionUsageStore.weakChunkBytes
+                : AgentSessionUsageStore.chunkBytes
             await sessionUsage.refresh(
-                path: path, read: read, resolveContextWindow: resolveContextWindow)
+                path: path,
+                read: read,
+                resolveContextWindow: resolveContextWindow,
+                chunkBytes: chunkBytes)
             if sessionUsage.fileIsMissing || (!isActive && sessionUsage.isCaughtUp) {
                 return
             }
+            let interval = isWeakLink ? Self.weakSessionUsageInterval : Self.sessionUsageInterval
             do {
-                try await Task.sleep(for: .seconds(Self.sessionUsageInterval))
+                try await Task.sleep(for: .seconds(interval))
             } catch {
                 return
             }
@@ -486,7 +487,8 @@ struct AgentTerminalView: View {
     }
 
     private static let sessionUsageInterval: Double = 5
-    /// The terminal surface's own space, which its edge controls report in.
+    private static let weakSessionUsageInterval: Double = 15
+    private static let weakUsageLatencyThreshold: Duration = .milliseconds(150)
     private static let surfaceSpace = "agent-terminal-surface"
 
     private var terminalScreen: TerminalScreenView {
@@ -500,12 +502,14 @@ struct AgentTerminalView: View {
         screen.onSizeChanged = { cols, rows in
             attach.viewDidResize(cols: cols, rows: rows)
         }
-        screen.onViewportTextChanged = { [noticeEdge = $sizeNoticeEdge] text in
+        screen.onViewportTextChanged = { [attach, messageJump, interactionProbe, noticeEdge = $sizeNoticeEdge] text in
             attach.viewportTextDidChange(text)
             messageJump.deliverViewportText(text)
             interactionProbe?.value?.messageJumpDidReceiveViewportText(text)
-            let edge = TerminalSizeNotice.edge(forViewport: text)
-            if edge != noticeEdge.wrappedValue { noticeEdge.wrappedValue = edge }
+            if attach.sizeNotice != nil || attach.terminal.sizeReport?.isSetElsewhere == true {
+                let edge = TerminalSizeNotice.edge(forViewport: text)
+                if edge != noticeEdge.wrappedValue { noticeEdge.wrappedValue = edge }
+            }
         }
         screen.onSend = { keystrokes in attach.send(keystrokes) }
         screen.onScroll = { sequence, rows in
@@ -622,22 +626,47 @@ struct AgentTerminalView: View {
         // otherwise replacing the system keyboard changes the proposal that
         // reaches Ghostty even when our explicit inset is unchanged.
         .ignoresSafeArea(.keyboard, edges: .bottom)
-        // Keyed on the path, not the Agent: herdr hands a pane a new session
-        // file when the Agent starts a fresh session, and the loop must follow
-        // it instead of re-reading a file nothing writes to any more.
-        .task(id: sessionUsageFollowKey) { await followSessionUsage() }
+        .modifier(AgentSessionUsageFollower(
+            key: {
+                SessionUsageFollowKey(
+                    agentID: agent.id,
+                    kind: agent.agent.kind,
+                    path: agent.sessionFilePath,
+                    isActive: agent.agent.status == .working || agent.agent.status == .blocked,
+                    isConnected: console.hostStatuses[agent.hostID] == .connected,
+                    isLive: attach.terminalStatus == .live)
+            },
+            follow: { await followSessionUsage() }))
         .modifier(ConsoleTerminalCommandRegistration(
             agentID: agent.id,
             isFocused: keyboardControl.isFirstResponder,
             isPresenting: sharedModals.isPresenting
+                || isShowingTerminalOverview
                 || isConfirmingClose
                 || isShowingWorktree
                 || attachLinksOrigin != nil
                 || attach.pendingPaste != nil
                 || attach.pasteErrorMessage != nil
-                || attach.attachLinkOpenFailure != nil,
+                || attach.attachLinkOpenFailure != nil
+                || certRenewal.pendingManualPaste != nil,
             isOnStage: { @MainActor in isCommandOnStage() },
             toggleInputMode: { selectInputMode(inputMode.isDirect ? .composer : .direct) }))
+        .workspaceTerminalOverview(
+            isPresented: $isShowingTerminalOverview,
+            drawer: workspaceDrawer,
+            screenColors: {
+                terminal.themes.selection(for: themeAppearance).screenColors(for: themeAppearance)
+            },
+            localScreen: { [console, hostID = agent.hostID] paneID in
+                console.localTerminalScreen(paneID, on: hostID)
+            },
+            readBatch: { [console, hostID = agent.hostID] paneIDs in
+                await console.readTerminalScreens(paneIDs, on: hostID)
+            },
+            hostLatency: { [console, hostID = agent.hostID] in
+                console.hostLatencies[hostID]
+            },
+            onPick: pickFromTerminalOverview)
         .task { composer.open() }
     }
 
@@ -652,6 +681,7 @@ struct AgentTerminalView: View {
             session: session,
             skills: skills,
             onInsertSkill: { composer.insertIntoDraft($0.insertionText) },
+            onInsertSnippet: { insertToolsText($0.body) },
             onSwitchAgent: { switchToAgent($0) },
             onDismissCloseFailure: { attach.close.dismissFailure() }))
         .sheet(isPresented: $isShowingWorktree, onDismiss: {
@@ -678,6 +708,13 @@ struct AgentTerminalView: View {
                 set: { if !$0 { attach.cancelPaste() } })
         ) {
             pasteReviewSheet
+        }
+        .sshCertificateRenewalSheets(controller: certRenewal)
+        .retryAfterCertificateReconnect(
+            pending: $pendingCertRetry,
+            isHostConnected: console.hostStatuses[agent.hostID] == .connected
+        ) {
+            attach.retryTerminal()
         }
     }
 
@@ -812,19 +849,13 @@ struct AgentTerminalView: View {
             // keyboard on a later replacement.
         }
         #if DEBUG
-        // A fresh terminal ID means a new Attach pipeline, including a
-        // foreground recovery. Mark its visible detail edge separately from
-        // outer SwiftUI appearance, which does not run for that replacement.
         .onChange(of: attach.terminalID, initial: true) { _, _ in
             attach.terminalDidBecomeVisible()
             recordSwitcherAvailabilityIfPossible()
         }
-        // The switcher consumes this snapshot-derived input. Waiting until the
-        // selected Agent is present avoids treating an empty/stale projection
-        // as availability.
-        .onChange(of: console.agents) { _, _ in
-            recordSwitcherAvailabilityIfPossible()
-        }
+        .modifier(AgentSwitcherAvailabilityObserver(
+            console: console,
+            onAgentsChanged: { recordSwitcherAvailabilityIfPossible() }))
         #endif
         .onChange(of: keyboardControl.isFirstResponder) { _, isUp in
             guard isDirectInput else { return }
@@ -937,6 +968,8 @@ struct AgentTerminalView: View {
             addImage: offers.attachments ? { sharedModals.isSelectingPhoto = true } : nil,
             pasteImage: offers.attachments
                 ? { session.pasteClipboard() } : nil,
+            takePhoto: offers.attachments && ComposerCamera.isAvailable
+                ? { sharedModals.isTakingPhoto = true } : nil,
             addFile: offers.attachments ? { sharedModals.isSelectingFile = true } : nil,
             showAttachLinks: { attachLinksOrigin = .composerChip },
             openTerminal: canOpenTerminal
@@ -960,7 +993,12 @@ struct AgentTerminalView: View {
             renameWorkspace: offers.renameWorkspace ? { sharedModals.isRenamingWorkspace = true } : nil,
             closeAgent: offers.close
                 ? {
-                    closeRequest = console.closeRequest(for: agent.id)
+                    let request = console.closeRequest(for: agent)
+                    guard request.asksFirst else {
+                        Task { await performClose() }
+                        return
+                    }
+                    closeRequest = request
                     isConfirmingClose = true
                 } : nil,
             backToConsole: { backToConsole() },
@@ -1047,33 +1085,32 @@ struct AgentTerminalView: View {
                 .chromeColorScheme(for: themeAppearance),
             edge: sizeNoticeEdge,
             top: max(backHeaderTop + AgentDetailHeader.controlSize, terminalTopInset) + 8 - terminalTopInset,
-            bottom: 8, isHidden: isHeaderDrawerOpen))
+            bottom: 8))
+        .onChange(of: attach.sizeNotice != nil, initial: true) { _, hasNotice in
+            if hasNotice {
+                let edge = TerminalSizeNotice.edge(forViewport: attach.localViewportText ?? "")
+                if edge != sizeNoticeEdge { sizeNoticeEdge = edge }
+            }
+        }
         // Above alternateScreenBottomRegion; only the buttons take hits —
         // see MessageJumpChromeContainer.
         .overlay {
-            messageJumpChrome
+            MainActorContent { messageJumpChrome }
         }
         .overlay(alignment: .bottomTrailing) {
-            attachLinksChrome
+            MainActorContent { attachLinksChrome }
         }
-        .overlay { statusOverlay }
+        .overlay {
+            MainActorContent { statusOverlay }
+        }
         // Above the floating buttons and the status dialog: the open panel
         // covers them, and an ended terminal's dim would take every touch
         // meant for the handle, when the next step is often another of the
         // Workspace's terminals.
         .overlay {
-            if let workspaceDrawer {
-                let drawer = keyboardCarryingDrawer(workspaceDrawer).palette(themePalette)
+            if let workspaceDrawer, !isBackHeaderExpanded {
+                workspaceDrawer.opening(openTerminalOverview).palette(themePalette)
                     .clearing([messageJumpFrame, attachLinksFrame].compactMap { $0.map { $0.minY...$0.maxY } })
-                // The back header's menu stands in for the edge handle
-                // while the header is out; folded, the handle comes back.
-                if isBackHeaderExpanded {
-                    drawer.openedFromHeader(
-                        $isHeaderDrawerOpen,
-                        panelTop: backHeaderTop + AgentDetailHeader.controlSize + 8)
-                } else {
-                    drawer
-                }
             }
         }
         .coordinateSpace(.named(Self.surfaceSpace))
@@ -1088,7 +1125,7 @@ struct AgentTerminalView: View {
         // down. It outlives the keyboard on purpose: an Agent is worth
         // switching to whether or not the user is typing.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            inputChrome
+            MainActorContent { inputChrome }
                 .ridesKeyboard(
                     keyboardInset, layoutInset: composerKeyboardLayout.contentInset,
                     isEnabled: composerRidesKeyboard)
@@ -1121,47 +1158,48 @@ struct AgentTerminalView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            AgentUsageStrip(
-                model: sessionUsage.usage.model,
-                contextText: sessionUsage.contextText,
-                costText: sessionUsage.usage.costText,
-                rateText: sessionUsage.showsTokenRate ? sessionUsage.usage.rateText : nil,
-                isReserved: agent.sessionFilePath != nil,
-                palette: themePalette)
+            MainActorContent {
+                AgentUsageStrip(
+                    model: sessionUsage.usage.model,
+                    contextText: sessionUsage.contextText,
+                    costText: sessionUsage.usage.costText,
+                    rateText: sessionUsage.showsTokenRate ? sessionUsage.usage.rateText : nil,
+                    isReserved: agent.sessionFilePath != nil,
+                    palette: themePalette)
+            }
         }
         .padding(.top, terminalTopInset)
         .overlay(alignment: .top) {
-            ZStack(alignment: .top) {
-                if headerControlPlacement == .floating || isBackHeaderExpanded || connectionRecoveryTitle != nil {
-                    LinearGradient(
-                        stops: [
-                            .init(color: themePalette.background.opacity(0.72), location: 0),
-                            .init(color: themePalette.background.opacity(0.42), location: 0.65),
-                            .init(color: themePalette.background.opacity(0), location: 1),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom)
-                    .frame(height: backHeaderTop + AgentDetailHeader.controlSize + 18)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-                AgentDetailHeader(
-                    palette: themePalette,
-                    isExpanded: $isBackHeaderExpanded,
-                    onBack: showsBackButton && !usesVerticalToolbar ? { dismiss() } : nil,
-                    actions: backHeaderActions,
-                    agentActions: headerAgentActions,
-                    surfaceSwitch: chatSurfaceSwitch,
-                    title: AgentDetailHeaderTitle(agent),
-                    statusTitle: connectionRecoveryTitle,
-                    controlPlacement: headerControlPlacement)
-                .environment(
-                    \.colorScheme,
-                    terminal.themes.selection(for: themeAppearance).chromeColorScheme(for: themeAppearance))
-                .padding(.horizontal, 12)
-                .padding(.top, backHeaderTop)
-                .onChange(of: isBackHeaderExpanded) { _, expanded in
-                    if !expanded { isHeaderDrawerOpen = false }
+            MainActorContent {
+                ZStack(alignment: .top) {
+                    if headerControlPlacement == .floating || isBackHeaderExpanded || connectionRecoveryTitle != nil {
+                        LinearGradient(
+                            stops: [
+                                .init(color: themePalette.background.opacity(0.72), location: 0),
+                                .init(color: themePalette.background.opacity(0.42), location: 0.65),
+                                .init(color: themePalette.background.opacity(0), location: 1),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom)
+                        .frame(height: backHeaderTop + AgentDetailHeader.controlSize + 18)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                    AgentDetailHeader(
+                        palette: themePalette,
+                        isExpanded: $isBackHeaderExpanded,
+                        onBack: showsBackButton && !usesVerticalToolbar ? { dismiss() } : nil,
+                        actions: backHeaderActions,
+                        agentActions: headerAgentActions,
+                        surfaceSwitch: chatSurfaceSwitch,
+                        title: AgentDetailHeaderTitle(agent),
+                        status: connectionRecoveryTitle.map { AgentDetailHeaderStatus(title: $0) },
+                        controlPlacement: headerControlPlacement)
+                    .environment(
+                        \.colorScheme,
+                        terminal.themes.selection(for: themeAppearance).chromeColorScheme(for: themeAppearance))
+                    .padding(.horizontal, 12)
+                    .padding(.top, backHeaderTop)
                 }
             }
         }
@@ -1196,24 +1234,16 @@ struct AgentTerminalView: View {
             terminal.themes.selection(for: themeAppearance)
                 .chromeColorScheme(for: themeAppearance),
             for: .navigationBar)
-        .navigationBarBackButtonHidden(true)
         .interactivePopGestureEnabled(showsBackButton)
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
-        // `toolbarColorScheme` takes effect only while the bar background is
-        // visible. A clear visible background keeps the bar visually absent
-        // and the terminal unobscured while still applying status-bar contrast.
-        .toolbarBackground(Color.clear, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbar(.visible, for: .navigationBar)
-        .detailHeaderBarControls(
-            headerControlPlacement,
+        .detailHeaderNavigationBar(headerControlPlacement)
+        .modifier(AgentDetailHeaderBarControlsHost(
+            placement: headerControlPlacement,
             palette: themePalette,
             isExpanded: $isBackHeaderExpanded,
-            actions: backHeaderActions,
-            agentActions: headerAgentActions,
+            actions: { backHeaderActions },
+            agentActions: { headerAgentActions },
             surfaceSwitch: chatSurfaceSwitch,
-            onBack: showsBackButton && usesVerticalToolbar ? { dismiss() } : nil)
+            onBack: showsBackButton && usesVerticalToolbar ? { dismiss() } : nil))
         .prioritizesVerticalDetailToolbar()
     }
 
@@ -1243,10 +1273,7 @@ struct AgentTerminalView: View {
                 id: "terminals", title: "Terminals", systemImage: "apple.terminal.on.rectangle",
                 showsInRow: true
             ) {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
-                    isBackHeaderExpanded = true
-                    isHeaderDrawerOpen.toggle()
-                }
+                openTerminalOverview()
             })
         }
         if let showChanges {
@@ -1260,6 +1287,14 @@ struct AgentTerminalView: View {
             ) {
                 hideKeyboard()
                 showFiles()
+            })
+        }
+        if let showArtifacts {
+            actions.append(AgentDetailHeaderAction(
+                id: "artifacts", title: "Artifacts", systemImage: "cube"
+            ) {
+                hideKeyboard()
+                showArtifacts()
             })
         }
         if let portPreview, portPreview.isOffered {
@@ -1456,8 +1491,11 @@ struct AgentTerminalView: View {
     /// Chat and this terminal, for an Agent that has Chat. Chat always uses
     /// the Composer, so leaving Direct Input this way keeps the saved mode.
     private var chatSurfaceSwitch: AgentDetailSurfaceSwitch? {
-        composerActions.showChat.map { showChat in
-            AgentDetailSurfaceSwitch(current: .terminal) { _ in showChat() }
+        showChat.map { showChat in
+            AgentDetailSurfaceSwitch(current: .terminal) { _ in
+                armSameAgentKeyboardHandoffIfKeyboardIsUp()
+                showChat()
+            }
         }
     }
 
@@ -1871,8 +1909,6 @@ struct AgentTerminalView: View {
         switch departure {
         case .switched(let id):
             onSwitch(id)
-        case .drawer(let target, _):
-            workspaceDrawer?.onSelect(target)
         }
     }
 
@@ -1916,34 +1952,46 @@ struct AgentTerminalView: View {
     /// A Shell Terminal opened from here comes up with the keyboard in the
     /// state this screen leaves it: up stays up, down stays down.
     private func armShellTerminalKeyboardHandoffIfKeyboardIsUp() {
-        if keyboardIsUpForHandoff {
+        armShellTerminalKeyboardHandoff(keyboardIsUpForHandoff)
+    }
+
+    private func armShellTerminalKeyboardHandoff(_ carriesKeyboard: Bool) {
+        if carriesKeyboard {
             keyboardHandoff.armShellTerminal()
         } else {
             keyboardHandoff.cancelShellTerminal()
         }
     }
 
-    /// The drawer's routes rebuild this screen or replace it with a Shell
-    /// Terminal; each captures the keyboard state before it leaves, and an
-    /// Agent leaves as a switch does (`leave(_:)`).
-    private func keyboardCarryingDrawer(_ drawer: WorkspaceTerminalDrawer) -> WorkspaceTerminalDrawer {
-        var carrying = drawer
-        let onSelect = drawer.onSelect
-        carrying.onSelect = { target in
+    private func openTerminalOverview() {
+        terminalOverviewKeyboard = keyboardIsUpForHandoff
+            ? (isDirectInput && usesDirectToolsKeyboard ? .controls : .text) : nil
+        hideKeyboard()
+        isShowingTerminalOverview = true
+    }
+
+    private func pickFromTerminalOverview(_ pick: TerminalOverviewPick) {
+        guard let workspaceDrawer else { return }
+        let keyboard = terminalOverviewKeyboard
+        switch pick {
+        case .terminal(let target):
             if let agentID = target.agentID {
-                leave(.drawer(target, agentID: agentID))
-                return
+                if let keyboard, agentID != agent.id {
+                    if chatDepartures?.opensOnChat(agentID) == true {
+                        keyboardHandoff.cancel(for: agentID)
+                    } else {
+                        keyboardHandoff.arm(for: agentID, mode: keyboard)
+                    }
+                }
+            } else {
+                armShellTerminalKeyboardHandoff(keyboard != nil)
             }
-            armShellTerminalKeyboardHandoffIfKeyboardIsUp()
-            onSelect(target)
+            workspaceDrawer.onSelect(target)
+        case .newTerminal:
+            guard let onNewTerminal = workspaceDrawer.onNewTerminal else { return }
+            armShellTerminalKeyboardHandoff(keyboard != nil)
+            onNewTerminal()
         }
-        if let onNewTerminal = drawer.onNewTerminal {
-            carrying.onNewTerminal = {
-                armShellTerminalKeyboardHandoffIfKeyboardIsUp()
-                onNewTerminal()
-            }
-        }
-        return carrying
     }
 
     private func performClose() async {
@@ -2079,15 +2127,30 @@ struct AgentTerminalView: View {
                     appearance: themeAppearance,
                     backdrop: true)
             case .ended:
-                TerminalStatusDialog(
-                    systemImage: "cable.connector.slash",
-                    title: presentation.title,
-                    message: presentation.message,
-                    palette: themePalette,
-                    dimsBackground: presentation.dimsBackground
-                ) {
-                    Button("Reattach") { attach.retryTerminal() }
-                        .buttonStyle(.terminalStatusPrimary)
+                if console.hostStatuses[agent.hostID] != .connected,
+                    let certIssue = certProfileStore.actionableIssue(
+                        forProfileID: console.certificateProfileID(for: agent.hostID))
+                {
+                    SSHCertificateTerminalStatusDialog(
+                        issue: certIssue,
+                        controller: certRenewal,
+                        hostName: hosts.first { $0.id == agent.hostID }?.displayName,
+                        palette: themePalette,
+                        dimsBackground: presentation.dimsBackground,
+                        sourceID: "agentTerminal.\(agent.hostID.uuidString)",
+                        accessibilityID: "agentTerminal.renewCertificate",
+                        onRenewed: { _, _ in pendingCertRetry = true })
+                } else {
+                    TerminalStatusDialog(
+                        systemImage: "cable.connector.slash",
+                        title: presentation.title,
+                        message: presentation.message,
+                        palette: themePalette,
+                        dimsBackground: presentation.dimsBackground
+                    ) {
+                        Button("Reattach") { attach.retryTerminal() }
+                            .buttonStyle(.terminalStatusPrimary)
+                    }
                 }
             case .finished:
                 TerminalStatusDialog(
@@ -2145,7 +2208,7 @@ struct AgentTerminalView: View {
     }
 
     static func displayTitle(for agent: ConsoleAgent) -> String {
-        agent.agent.title.isEmpty ? agent.agent.displayName : agent.agent.title
+        AgentTerminalDisplayTitle.title(for: agent)
     }
 }
 
@@ -2250,3 +2313,48 @@ private struct AgentTerminalKeyboardInsetModifier: ViewModifier {
             .padding(.bottom, height)
     }
 }
+
+private struct AgentSessionUsageFollower<Key: Equatable>: ViewModifier {
+    let key: @MainActor () -> Key
+    let follow: @MainActor () async -> Void
+
+    func body(content: Content) -> some View {
+        content.task(id: key()) {
+            await follow()
+        }
+    }
+}
+
+private struct AgentDetailHeaderBarControlsHost: ViewModifier {
+    let placement: AgentDetailHeaderControlPlacement
+    let palette: TerminalThemePalette
+    @Binding var isExpanded: Bool
+    let actions: @MainActor () -> [AgentDetailHeaderAction]
+    let agentActions: @MainActor () -> AgentComposerActions?
+    let surfaceSwitch: AgentDetailSurfaceSwitch?
+    let onBack: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        content.detailHeaderBarControls(
+            placement,
+            palette: palette,
+            isExpanded: $isExpanded,
+            actions: actions(),
+            agentActions: agentActions(),
+            surfaceSwitch: surfaceSwitch,
+            onBack: onBack)
+    }
+}
+
+#if DEBUG
+private struct AgentSwitcherAvailabilityObserver: ViewModifier {
+    let console: ConsoleStore
+    let onAgentsChanged: @MainActor () -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: console.agents) { _, _ in
+            onAgentsChanged()
+        }
+    }
+}
+#endif

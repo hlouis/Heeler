@@ -11,8 +11,11 @@ struct AgentUsageTabView: View {
     var body: some View {
         NavigationStack {
             AgentUsageDashboard(
-                entries: entries, scopeHostID: $scopeHostID, metric: $metric, limitsRequested: $limitsRequested)
-                .navigationTitle("Usage")
+                entries: entries,
+                scopeHostID: $scopeHostID,
+                metric: $metric,
+                limitsRequested: $limitsRequested,
+                usesInlineHeader: true)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         AgentUsageScopeMenu(entries: entries, scopeHostID: $scopeHostID)
@@ -30,7 +33,7 @@ struct AgentUsageScopeMenu: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let scope = AgentUsageScope(readings: entries.map(\.reading))
+        let scope = AgentUsageScope.cached(for: entries.map(\.reading))
         Menu {
             Toggle(isOn: choosing(nil)) {
                 Label("All Hosts", systemImage: "square.stack.3d.up")
@@ -39,7 +42,11 @@ struct AgentUsageScopeMenu: View {
                 ForEach(scope.included) { host in
                     Toggle(isOn: choosing(host.id)) {
                         Label(host.name, systemImage: "desktopcomputer")
-                        Text("\(AgentUsageStyle.cost(host.last30Days.estimatedCostUSD, locale: locale)) est. · 30 days")
+                        if host.isConnected && host.report.isAwaitingInitialScan && host.refreshFailure == nil {
+                            Text("Loading…")
+                        } else {
+                            Text("\(AgentUsageStyle.cost(host.last30Days.estimatedCostUSD, locale: locale)) est. · 30 days")
+                        }
                     }
                 }
                 // Still loading: choosable, with nothing to show yet.
@@ -98,19 +105,29 @@ struct AgentUsageSidebar: View {
     private static let allHosts = "all"
 
     var body: some View {
-        let scope = AgentUsageScope(readings: entries.map(\.reading))
+        let scope = AgentUsageScope.cached(for: entries.map(\.reading))
         let total = scope.total(.last30Days)
         List(selection: selection) {
             Section {
-                row(tag: Self.allHosts, title: String(localized: "All Hosts"), symbol: "server.rack",
-                    subtitle: "\(scope.included.count == 1 ? String(localized: "1 Host") : String(localized: "\(scope.included.count.formatted()) Hosts")) · \(other(total))",
-                    value: value(total), share: nil)
+                if scope.isInitialLoading {
+                    row(tag: Self.allHosts, title: String(localized: "All Hosts"), symbol: "server.rack",
+                        subtitle: String(localized: "Loading…"), value: nil, share: nil, status: .refreshing)
+                } else {
+                    row(tag: Self.allHosts, title: String(localized: "All Hosts"), symbol: "server.rack",
+                        subtitle: "\(scope.included.count == 1 ? String(localized: "1 Host") : String(localized: "\(scope.included.count.formatted()) Hosts")) · \(other(total))",
+                        value: value(total), share: nil)
+                }
                 ForEach(scope.included) { host in
-                    row(tag: host.id.uuidString, title: host.name, symbol: "desktopcomputer",
-                        subtitle: "\(AgentUsageStyle.share(metric.value(of: host.last30Days), of: metric.value(of: total), locale: locale)) · \(other(host.last30Days))",
-                        value: value(host.last30Days),
-                        share: metric.value(of: total) > 0 ? metric.value(of: host.last30Days) / metric.value(of: total) : 0,
-                        status: status(host))
+                    if host.isConnected && host.report.isAwaitingInitialScan && host.refreshFailure == nil {
+                        row(tag: host.id.uuidString, title: host.name, symbol: "desktopcomputer",
+                            subtitle: String(localized: "Loading…"), value: nil, share: nil, status: .refreshing)
+                    } else {
+                        row(tag: host.id.uuidString, title: host.name, symbol: "desktopcomputer",
+                            subtitle: "\(AgentUsageStyle.share(metric.value(of: host.last30Days), of: metric.value(of: total), locale: locale)) · \(other(host.last30Days))",
+                            value: value(host.last30Days),
+                            share: metric.value(of: total) > 0 ? metric.value(of: host.last30Days) / metric.value(of: total) : 0,
+                            status: status(host))
+                    }
                 }
                 ForEach(scope.loading) { host in
                     row(tag: host.id.uuidString, title: host.name, symbol: "desktopcomputer", subtitle: String(localized: "Loading…"),
@@ -147,7 +164,9 @@ struct AgentUsageSidebar: View {
     }
 
     private func status(_ host: AgentUsageScope.IncludedHost) -> Status? {
-        if host.isConnected, host.report.refreshing == true, host.refreshFailure == nil { return .refreshing }
+        if host.isConnected, (host.report.refreshing == true || host.isLoading), host.refreshFailure == nil {
+            return .refreshing
+        }
         return host.refreshFailure == nil ? nil : .failed
     }
 

@@ -36,7 +36,7 @@ On [Herdr Core](herdr-core.md#chat), [Tmux](tmux.md#chat), and [Rex](rex.md#chat
 | **Claude Code** | Claude Code registers its session once it reaches its prompt. Finish signing in or answer any trust or startup prompt in the terminal. |
 | **Grok Build** | Grok Build lists its active conversation while it runs. After `/new`, it lists both conversations for the same process, so restart Grok Build or use **Choose a Conversation**. |
 | **Pi and Oh My Pi** | Pi and Oh My Pi name their conversation through Heeler's extension (`heeler-session.js`). On macOS and Linux Herdr Core, Tmux, and Rex Hosts, install the [Host Helper](herdr-core.md#host-helper) from the Host's details and restart the Agent. On a [Rex](rex.md#pi-and-oh-my-pi) Host without the Helper, which includes native Windows Rex, and on a [native Windows Herdr Core](herdr-core.md#chat) Host, tap **Add Heeler's Extension…** in Chat and restart the Agent. If the extension is already installed, the Agent started before it was added or with `--no-extensions`—restart it with extensions enabled. Without the extension, Oh My Pi still binds after its first message. |
-| **Antigravity CLI** | Antigravity CLI creates its conversation on its first message; Chat can send that first message only to a bare `agy` launch, so send it in the terminal otherwise. A conversation already open in another terminal is not locked by a second one, so close the other terminal first. |
+| **Antigravity CLI** | Antigravity CLI creates its conversation on its first message, which you can send from Chat. A conversation already open in another terminal is not locked by a second `agy` opened on it with `--conversation`, `--resume`, `-r`, `--continue` or `-c`, so Chat can't tell which conversation that one shows; close the other terminal first. |
 | **OpenCode** | OpenCode reports its conversation when started from **New Agent** (version 2.1 or later) or through Heeler's plugin (**Let Chat Follow OpenCode…**). |
 | **Windows process read failed** | Heeler couldn't inspect the Agent's process on the Host. Run `herdr-core` and your SSH session at the same elevation (both non-administrator), and avoid PowerShell Constrained Language Mode. |
 
@@ -47,7 +47,7 @@ On [Herdr Core](herdr-core.md#chat), [Tmux](tmux.md#chat), and [Rex](rex.md#chat
 
 ## Chat says the terminal shows another conversation
 
-Chat sends only while the Agent's terminal shows the same conversation. This happens after `/resume` or `/fork` in Grok Build, or after switching to another session in OpenCode. Go back to the conversation in the terminal, then send again.
+Chat holds a message while the Agent's terminal shows a different conversation. This happens after `/resume` or `/fork` in Grok Build, or after switching to another session in OpenCode. Go back to the conversation in the terminal, then send again. To send to the conversation the terminal shows now, tap **Send Anyway**.
 
 ## Chat shows an earlier Codex conversation
 
@@ -56,6 +56,12 @@ Codex tells Herdr about a conversation only when you send it a prompt. After `/n
 ## The Agent's input box already has text
 
 Chat only types into an empty input box. Tap **Open in Terminal**, send or delete the text there, then tap **Send** again. Your message is kept.
+
+To send now instead, tap **Send Anyway**. Your message is added to the text in the box, and both go as one message.
+
+## Chat holds a message for another reason
+
+Before typing, Chat checks that the Agent's input box is on screen, empty and not in shell mode, and that no dialog or menu covers it. It also holds text that would do something else, such as a message starting with `!` or a word that exits the Agent. Fix what the note names in the terminal and tap **Send** again, or tap **Send Anyway** to send the message as the terminal would. It then goes in as typed: in shell mode it runs as a shell command, and with a dialog open its Enter answers the dialog.
 
 ## Not delivered. The text is still in the Agent's input box
 
