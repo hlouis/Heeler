@@ -105,9 +105,8 @@ package enum AgentNotificationDetail {
 /// shared with the Notification Service Extension so the extension can read
 /// it while the app is not running. Absent means off.
 package struct AgentNotificationDetailPreferences: @unchecked Sendable {
-    /// The shared app group (the same id as
-    /// `NotificationKeyStore.sharedAccessGroup`).
-    package static let appGroup = "group.dev.bybee.heeler.shared"
+    /// The shared app group.
+    package static let appGroup = NotificationKeyStore.sharedAccessGroup
 
     private let defaults: UserDefaults?
 
