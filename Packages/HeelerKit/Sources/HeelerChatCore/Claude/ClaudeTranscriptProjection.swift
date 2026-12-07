@@ -1181,6 +1181,7 @@ private struct Builder {
             row.fileChanges = ClaudeToolSummary.fileChanges(
                 for: use, details: answer.record.toolResult, outcome: outcome)
             row.imagePath = ClaudeToolSummary.imagePath(for: use, details: answer.record.toolResult)
+            if case .succeeded = outcome { ClaudeShowYourWork(use)?.show(in: &row) }
         }
         if Self.isWorkflow(use, result: structured), let name = structured?.workflowName, !name.isEmpty {
             row.title = name

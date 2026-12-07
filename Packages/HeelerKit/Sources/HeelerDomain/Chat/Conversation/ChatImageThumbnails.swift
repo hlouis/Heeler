@@ -4,7 +4,8 @@ import Observation
 /// The pictures image rows show under their titles (ADR 0024). A file is
 /// read only while a row shows it, one file at a time over Chat's own Host
 /// connection, decoded small and kept in memory only. A file larger than
-/// ``automaticBytes`` waits for a tap.
+/// ``automaticBytes`` waits for a tap. A row that opens a file instead of
+/// showing it has the file's status checked the same way, without a read.
 @MainActor
 @Observable
 package final class ChatImageThumbnails {
@@ -18,6 +19,11 @@ package final class ChatImageThumbnails {
         case offline
         /// Why it could not show; a tap tries again.
         case failed(String)
+        /// The file is no longer on the Host. Remembered after its row
+        /// leaves, so the row comes back as it left, and checked again.
+        case missing
+        /// A file shown without a picture is on the Host.
+        case found
     }
 
     /// How thumbnails reach the Host's files.
@@ -77,6 +83,10 @@ package final class ChatImageThumbnails {
     @ObservationIgnored private var stamps: [String: ChatImageStamp] = [:]
     /// Paths a tap asked to read whatever their size.
     @ObservationIgnored private var readsWhole: Set<String> = []
+    /// Paths on screen whose rows open the file instead of showing a picture.
+    @ObservationIgnored private var withoutPicture: Set<String> = []
+    /// Paths last found missing, kept across their rows leaving.
+    @ObservationIgnored private var missing: Set<String> = []
     @ObservationIgnored private var isHostConnected = true
     @ObservationIgnored private let yieldToText: @MainActor @Sendable () async -> Void
     @ObservationIgnored private var tapped: Set<String> = []
@@ -107,13 +117,19 @@ package final class ChatImageThumbnails {
         if case .loaded(let image)? = phases[path] { image } else { nil }
     }
 
-    /// A row showing `path` came on screen.
-    package func appear(_ path: String) {
+    /// A row showing `path` came on screen. `showsPicture` is false for a
+    /// row that only opens the file, whose status alone is checked.
+    package func appear(_ path: String, showsPicture: Bool = true) {
         shown[path, default: 0] += 1
         guard shown[path] == 1 else { return }
+        if !showsPicture { withoutPicture.insert(path) }
         // A kept copy shows at once. The file is checked again all the same:
         // an Agent often writes its screenshots to one path.
-        if let kept = kept(path) { phases[path] = .loaded(kept) }
+        if let kept = kept(path) {
+            phases[path] = .loaded(kept)
+        } else if missing.contains(path) {
+            phases[path] = .missing
+        }
         enqueue(path)
     }
 
@@ -126,6 +142,7 @@ package final class ChatImageThumbnails {
         }
         shown[path] = nil
         tapped.remove(path)
+        withoutPicture.remove(path)
         queue.removeAll { $0 == path }
         if current?.path == path {
             current?.task.cancel()
@@ -209,11 +226,15 @@ package final class ChatImageThumbnails {
     private func enqueue(_ path: String) {
         guard current?.path != path, !queue.contains(path) else { return }
         guard isHostConnected else {
-            if kept(path) == nil { phases[path] = .offline }
+            if kept(path) == nil, phases[path] != .missing { phases[path] = .offline }
             return
         }
-        // A kept copy stays up while the file is checked.
-        if case .loaded? = phases[path] {} else { phases[path] = .loading }
+        // A kept copy, or a file known missing, stays up while the file is
+        // checked.
+        switch phases[path] {
+        case .loaded?, .missing?: break
+        default: phases[path] = .loading
+        }
         queue.append(path)
         startNext()
     }
@@ -225,7 +246,9 @@ package final class ChatImageThumbnails {
             guard shown[path] != nil else { continue }
             runs += 1
             let id = runs
-            let request = Request(path: path, readsWhole: readsWhole.contains(path), scope: scope)
+            let request = Request(
+                path: path, readsWhole: readsWhole.contains(path), showsPicture: !withoutPicture.contains(path),
+                scope: scope)
             let source = source
             let cache = cache
             let turn: Source.Turn = { [weak self] path in await self?.awaitTurn(for: path) }
@@ -246,10 +269,15 @@ package final class ChatImageThumbnails {
         let path = run.path
         tapped.remove(path)
         guard shown[path] != nil else { return }
+        if case .missing = outcome { missing.insert(path) } else { missing.remove(path) }
         switch outcome {
         case .image(let image, let stamp):
             stamps[path] = stamp
             phases[path] = .loaded(image)
+        case .found:
+            phases[path] = .found
+        case .missing:
+            phases[path] = .missing
         case .large(let bytes):
             phases[path] = .large(bytes: bytes)
         case .failed(let message, let reachedHost):
@@ -266,6 +294,7 @@ package final class ChatImageThumbnails {
     private struct Request: Sendable {
         let path: String
         let readsWhole: Bool
+        let showsPicture: Bool
         let scope: UUID
     }
 
@@ -274,11 +303,28 @@ package final class ChatImageThumbnails {
         case large(UInt64)
         /// `reachedHost` when the Host answered and the file is the cause.
         case failed(String, reachedHost: Bool)
+        case found
+        case missing
     }
 
     private nonisolated static func read(
         _ request: Request, source: Source, cache: ChatImageThumbnailCache, turn: @escaping Source.Turn
     ) async -> Outcome {
+        if !request.showsPicture {
+            do {
+                _ = try await source.stamp(request.path, turn)
+                return .found
+            } catch ChatImagePreviewError.missing {
+                return .missing
+            } catch ChatImagePreviewError.invalidImage, ChatImagePreviewError.tooLarge {
+                // There, but no picture: the file opens all the same.
+                return .found
+            } catch let error as ChatImagePreviewError {
+                return .failed(error.thumbnailMessage, reachedHost: true)
+            } catch {
+                return .failed(String(localized: "Couldn't load this image"), reachedHost: false)
+            }
+        }
         do {
             let stamp = try await source.stamp(request.path, turn)
             let key = ChatImageThumbnailCache.Key(scope: request.scope, path: request.path, stamp: stamp)
@@ -289,6 +335,8 @@ package final class ChatImageThumbnails {
             let image = HeelerPlatformImageFactory.make(cgImage: decoded)
             cache.insert(image, cost: decoded.bytesPerRow * decoded.height, for: key)
             return .image(image, stamp)
+        } catch ChatImagePreviewError.missing {
+            return .missing
         } catch let error as ChatImagePreviewError {
             return .failed(error.thumbnailMessage, reachedHost: true)
         } catch {

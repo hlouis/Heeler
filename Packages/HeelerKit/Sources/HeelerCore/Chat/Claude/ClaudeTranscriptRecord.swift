@@ -210,8 +210,10 @@ package struct ClaudeToolInput: Sendable, Equatable {
     /// SendMessage's `to` when its `message` is text; nil for a protocol
     /// request such as a shutdown, which wakes no teammate to work.
     package var messageRecipient: String?
+    /// The display title an MCP call names, such as show-your-work's.
+    package var title: String?
 
-    package init(command: String? = nil, description: String? = nil, filePath: String? = nil, path: String? = nil, pattern: String? = nil, url: String? = nil, query: String? = nil, prompt: String? = nil, subagentType: String? = nil, plan: String? = nil, planFilePath: String? = nil, questions: [ChatQuestion] = [], todos: [ClaudeTodo]? = nil, skill: String? = nil, arguments: String? = nil, teammateName: String? = nil, subject: String? = nil, taskID: String? = nil, status: String? = nil, planContent: String? = nil, messageRecipient: String? = nil) {
+    package init(command: String? = nil, description: String? = nil, filePath: String? = nil, path: String? = nil, pattern: String? = nil, url: String? = nil, query: String? = nil, prompt: String? = nil, subagentType: String? = nil, plan: String? = nil, planFilePath: String? = nil, questions: [ChatQuestion] = [], todos: [ClaudeTodo]? = nil, skill: String? = nil, arguments: String? = nil, teammateName: String? = nil, subject: String? = nil, taskID: String? = nil, status: String? = nil, planContent: String? = nil, messageRecipient: String? = nil, title: String? = nil) {
         self.command = command
         self.description = description
         self.filePath = filePath
@@ -233,6 +235,7 @@ package struct ClaudeToolInput: Sendable, Equatable {
         self.status = status
         self.planContent = planContent
         self.messageRecipient = messageRecipient
+        self.title = title
     }
 }
 
@@ -680,7 +683,7 @@ package extension ClaudeToolInput {
             },
             todos: raw.todos?.compactMap(ClaudeTodo.init), skill: raw.skill, arguments: raw.args,
             teammateName: raw.name, subject: raw.subject, taskID: raw.taskId, status: raw.status, planContent: raw.planContent,
-            messageRecipient: raw.messageRecipient)
+            messageRecipient: raw.messageRecipient, title: raw.title)
     }
 }
 
@@ -1055,10 +1058,11 @@ private struct RawToolInput: Decodable {
     var status: String?
     var planContent: String?
     var messageRecipient: String?
+    var title: String?
 
     private enum CodingKeys: String, CodingKey {
         case command, description, path, pattern, url, query, prompt, plan, planFilePath
-        case questions, todos, skill, args, content, name, subject, taskId, status, to, message
+        case questions, todos, skill, args, content, name, subject, taskId, status, to, message, title
         case filePath = "file_path"
         case notebookPath = "notebook_path"
         case subagentType = "subagent_type"
@@ -1092,6 +1096,7 @@ private struct RawToolInput: Decodable {
             ?? c.lenient(String.self, .taskSnakeID)
             ?? c.lenient(String.self, .shellID)
         status = c.lenient(String.self, .status)
+        title = c.lenient(String.self, .title)
         if filePath?.contains("/.claude/plans/") == true {
             planContent = c.lenient(String.self, .content)
         }
