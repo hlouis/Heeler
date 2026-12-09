@@ -1,6 +1,8 @@
 /// Builds the Console's rows from one Host's inventory, in the snapshot shape
 /// every Server Kind fills (ADR 0032). Where the inventory lists an id twice,
 /// its first entry wins.
+import HeelerExtensionCore
+
 package struct ConsolePaneRowBuilder {
     package let host: Host
     package let inventory: SessionSnapshot
@@ -121,7 +123,7 @@ package struct ConsolePaneRowBuilder {
             .map { order, workspace in
                 ConsoleWorkspace(
                     id: workspace.workspaceID, label: workspace.label, order: order,
-                    checkoutPath: workspace.worktree?.checkoutPath,
+                    checkout: workspace.worktree.map(RepositoryCheckout.init),
                     launchDirectory: launchDirectory(workspace.workspaceID))
             }
             .sorted { $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending }

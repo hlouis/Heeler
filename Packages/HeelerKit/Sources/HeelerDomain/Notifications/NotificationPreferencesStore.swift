@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import HeelerCore
 
 /// Scoped borrow of a Host's live connection for Notification Registration
 /// work (#75). The Console already keeps one SSH connection per Host;
@@ -79,13 +80,12 @@ package final class NotificationPreferencesStore {
 
     package private(set) var hosts: [Host] = []
     package private(set) var rexBannerHosts: [Host] = []
-    private var catalogRexIDs: Set<Host.ID> = []
-    /// An entry enables local banners for this Rex Host; its value includes Done.
-    private var rexDoneByHost: [String: Bool]
-    private let rexBannerDefaults: UserDefaults?
-    private static let rexBannersKey = "notifications.rexForegroundBanners"
+    private static let legacyRexBannersKey = "notifications.rexForegroundBanners"
     @ObservationIgnored package var onRexBannersChanged: (@MainActor (Host.ID) -> Void)?
+    package let choices: NotificationChoices?
     package private(set) var states: [Host.ID: HostState] = [:]
+    package private(set) var setupIssues: [Host.ID: String] = [:]
+    @ObservationIgnored private var knownKeys: [Host.ID: Bool] = [:]
     /// What a core Host's Helper needs, from its last read.
     private var helperRequirements: [Host.ID: String] = [:]
     /// Whether a core Host's Helper can drive a Live Activity, from its last read.
@@ -94,10 +94,11 @@ package final class NotificationPreferencesStore {
     /// How a core Host's Helper reads on its Host page, from its last read. Nil
     /// on a read that failed, and on any other Host.
     private var helperPresentations: [Host.ID: HostHelperPresentation] = [:]
-    /// What a core Host last confirmed, held for its banner gate while it is read
-    /// again. Reads repeat with the connection and a Helper's takes seconds; Herdr
-    /// TUI's gate still fails closed for its read.
-    private var settingsDuringReRead: [Host.ID: HostSettings] = [:]
+    /// What a Host last confirmed, held for its banner gate while it is read
+    /// again or written. Reads repeat with the connection, and over a remote
+    /// link any Host's takes seconds: a Helper's, and Herdr TUI's plugin files
+    /// alike.
+    private var heldSettings: [Host.ID: HostSettings] = [:]
     /// What each Host last settled on, shown while it is read again so Settings
     /// keeps its rows steady. Display only: no gate reads it.
     private var settledBeforeReRead: [Host.ID: HostState] = [:]
@@ -128,14 +129,21 @@ package final class NotificationPreferencesStore {
         deviceToken: @escaping @MainActor () -> APNSDeviceToken?,
         relayBaseURL: @escaping @MainActor () -> URL? = { nil },
         ceremony: NotificationRegistrationCeremony = NotificationRegistrationCeremony(),
-        rexBannerDefaults: UserDefaults? = nil
+        choices: NotificationChoices? = nil
     ) {
         self.transports = transports
         self.deviceToken = deviceToken
         self.relayBaseURL = relayBaseURL
         self.ceremony = ceremony
-        self.rexBannerDefaults = rexBannerDefaults
-        rexDoneByHost = rexBannerDefaults?.dictionary(forKey: Self.rexBannersKey) as? [String: Bool] ?? [:]
+        self.choices = choices
+    }
+
+    package static func takeLegacyRexBanners(from defaults: UserDefaults) -> [Host.ID: Bool] {
+        let stored = defaults.dictionary(forKey: legacyRexBannersKey) as? [String: Bool] ?? [:]
+        defaults.removeObject(forKey: legacyRexBannersKey)
+        return Dictionary(
+            stored.compactMap { key, done in UUID(uuidString: key).map { ($0, done) } },
+            uniquingKeysWith: { first, _ in first })
     }
 
     /// Only unchanged Hosts keep confirmed state and in-flight operations. A
@@ -153,7 +161,9 @@ package final class NotificationPreferencesStore {
         helperRequirements = helperRequirements.filter { unchanged.contains($0.key) }
         helperDrivesLiveActivity = helperDrivesLiveActivity.filter { unchanged.contains($0.key) }
         helperPresentations = helperPresentations.filter { unchanged.contains($0.key) }
-        settingsDuringReRead = settingsDuringReRead.filter { unchanged.contains($0.key) }
+        setupIssues = setupIssues.filter { unchanged.contains($0.key) }
+        knownKeys = knownKeys.filter { unchanged.contains($0.key) }
+        heldSettings = heldSettings.filter { unchanged.contains($0.key) }
         settledBeforeReRead = settledBeforeReRead.filter { unchanged.contains($0.key) }
         operations = operations.filter { unchanged.contains($0.key) }
         pendingSeenMarks = pendingSeenMarks.filter { unchanged.contains($0.key) }
@@ -166,13 +176,6 @@ package final class NotificationPreferencesStore {
     }
 
     package func updateRexBannerHosts(_ hosts: [Host], kernels: [Host.ID: String]) {
-        let current = Set(hosts.filter { $0.serverKind == .rex }.map(\.id))
-        for id in catalogRexIDs.subtracting(current) {
-            if rexDoneByHost.removeValue(forKey: id.uuidString) != nil {
-                rexBannerDefaults?.set(rexDoneByHost, forKey: Self.rexBannersKey)
-            }
-        }
-        catalogRexIDs = current
         let previouslyOffered = Set(rexBannerHosts.map(\.id))
         rexBannerHosts = hosts.filter { RexBannerRecipient.isSupported(on: $0, kernel: kernels[$0.id]) }
         for id in previouslyOffered.symmetricDifference(rexBannerHosts.map(\.id)) {
@@ -181,26 +184,23 @@ package final class NotificationPreferencesStore {
     }
 
     package func rexBannerTriggers(for hostID: Host.ID) -> NotificationTriggerPreferences? {
-        guard rexBannerHosts.contains(where: { $0.id == hostID }),
-            let done = rexDoneByHost[hostID.uuidString] else { return nil }
-        return NotificationTriggerPreferences(blocked: true, done: done)
+        guard let choices, choices.wants(hostID), rexBannerHosts.contains(where: { $0.id == hostID })
+        else { return nil }
+        return choices.triggers
     }
 
-    package func setRexBannersEnabled(_ enabled: Bool, for hostID: Host.ID) {
-        saveRexBannerChoice(enabled ? rexDoneByHost[hostID.uuidString] ?? false : nil, for: hostID)
+    package func choicesDidChange() {
+        for host in rexBannerHosts {
+            onRexBannersChanged?(host.id)
+        }
     }
 
-    package func setRexDoneEnabled(_ enabled: Bool, for hostID: Host.ID) {
-        guard rexDoneByHost[hostID.uuidString] != nil else { return }
-        saveRexBannerChoice(enabled, for: hostID)
-    }
-
-    private func saveRexBannerChoice(_ includeDone: Bool?, for hostID: Host.ID) {
-        guard rexBannerHosts.contains(where: { $0.id == hostID }),
-            rexDoneByHost[hostID.uuidString] != includeDone else { return }
-        rexDoneByHost[hostID.uuidString] = includeDone
-        rexBannerDefaults?.set(rexDoneByHost, forKey: Self.rexBannersKey)
-        onRexBannersChanged?(hostID)
+    package func isKnownRegistered(_ hostID: Host.ID) -> Bool {
+        if let settings = confirmedSettings(for: hostID) { return settings.isRegistered }
+        if let known = knownKeys[hostID] { return known }
+        let held = (try? ceremony.keys.record(forHost: hostID)) != nil
+        knownKeys[hostID] = held
+        return held
     }
 
     /// A tmux Host's stored paths move as a connection resolves them, without
@@ -241,7 +241,10 @@ package final class NotificationPreferencesStore {
         let ids = Set(hostIDs)
         await withTaskGroup { group in
             for host in hosts where ids.contains(host.id) {
-                group.addTask { await self.load(host) }
+                group.addTask {
+                    await self.load(host)
+                    await self.reconcile(host)
+                }
             }
         }
     }
@@ -279,9 +282,11 @@ package final class NotificationPreferencesStore {
     }
 
     /// The per-Host on/off (registration add/remove). Enabling registers
-    /// this device with both triggers on; disabling removes its entry and
+    /// this device with `notify`; disabling removes its entry and
     /// drops the local Notification Key.
-    package func setNotificationsEnabled(_ enabled: Bool, for host: Host) async {
+    package func setNotificationsEnabled(
+        _ enabled: Bool, for host: Host, notify: NotificationTriggerPreferences = NotificationTriggerPreferences()
+    ) async {
         guard let settings = confirmedSettings(for: host.id),
             settings.isRegistered != enabled
         else { return }
@@ -292,7 +297,6 @@ package final class NotificationPreferencesStore {
                 if let standing = try await files.readHostHelper()?.notificationStanding(for: host.serverKind), !standing.canRegister {
                     throw HostHelperRequirementError(message: standing.requirement ?? "")
                 }
-                let notify = NotificationTriggerPreferences()
                 try await ceremony.register(
                     host: host, deviceToken: token, notify: notify, relayBaseURL: relay,
                     over: files)
@@ -378,16 +382,50 @@ package final class NotificationPreferencesStore {
     /// removal that fails after this keeps the Host with notifications off.
     package func forgetNotificationKey(for hostID: Host.ID) throws {
         try ceremony.keys.removeRecord(forHost: hostID)
+        knownKeys[hostID] = false
         markUnregistered(hostID)
     }
 
     private func markUnregistered(_ hostID: Host.ID) {
-        settingsDuringReRead[hostID] = nil
+        heldSettings[hostID] = nil
         settledBeforeReRead[hostID] = nil
         settledRefreshTokens[hostID] = nil
         guard confirmedSettings(for: hostID) != nil else { return }
         states[hostID] = .idle(
             HostSettings(isRegistered: false, notify: NotificationTriggerPreferences()))
+    }
+
+    private func reconcile(_ host: Host) async {
+        guard let choices, case .idle(let confirmed) = states[host.id] else { return }
+        guard choices.wants(host.id) else {
+            if confirmed.isRegistered { await setNotificationsEnabled(false, for: host) }
+            return
+        }
+        if confirmed.isRegistered { choices.learnDone(confirmed.notify.done) }
+        if !confirmed.isRegistered {
+            await setNotificationsEnabled(true, for: host, notify: choices.triggers)
+        } else if choices.decidesDone, confirmed.notify.done != choices.done {
+            await setDoneEnabled(choices.done, for: host)
+        }
+    }
+
+    private static func isSetupIssue(_ error: any Error) -> Bool {
+        switch error {
+        case is HostHelperRequirementError, is HostHelperError: true
+        case NotificationRegistrationError.pluginNotInstalled, NotificationRegistrationError.unsupportedFileVersion:
+            true
+        case TransportError.herdrBinaryNotFound, TransportError.herdrLauncherNotFound: true
+        default: false
+        }
+    }
+
+    private func noteOutcome(_ error: (any Error)?, for hostID: Host.ID) {
+        guard let error else {
+            setupIssues[hostID] = nil
+            return
+        }
+        guard Self.isSetupIssue(error) else { return }
+        setupIssues[hostID] = Self.message(for: error)
     }
 
     private func load(_ host: Host) async {
@@ -403,9 +441,7 @@ package final class NotificationPreferencesStore {
         operations[host.id] = operation
         activeRefreshTokens[host.id] = token
         if states[host.id] != .loading {
-            settingsDuringReRead[host.id] =
-                host.serverKind.usesHostHelper
-                ? confirmedSettings(for: host.id) : nil
+            heldSettings[host.id] = confirmedSettings(for: host.id)
             settledBeforeReRead[host.id] = states[host.id]
         }
         states[host.id] = .loading
@@ -435,9 +471,11 @@ package final class NotificationPreferencesStore {
             if let standing = read.standing, !standing.canRegister, preferences == nil {
                 settledRefreshTokens[host.id] = token
                 states[host.id] = .unavailable(message: standing.requirement ?? "")
+                setupIssues[host.id] = standing.requirement
                 return
             }
             settledRefreshTokens[host.id] = token
+            noteOutcome(nil, for: host.id)
             states[host.id] = .idle(
                 HostSettings(
                     isRegistered: preferences != nil,
@@ -447,6 +485,7 @@ package final class NotificationPreferencesStore {
             settledRefreshTokens[host.id] = nil
             helperDrivesLiveActivity[host.id] = nil
             helperPresentations[host.id] = nil
+            noteOutcome(error, for: host.id)
             states[host.id] = .unavailable(message: Self.message(for: error))
         }
     }
@@ -498,6 +537,7 @@ package final class NotificationPreferencesStore {
         }
         let operationID = UUID()
         operations[host.id] = operationID
+        heldSettings[host.id] = settings
         states[host.id] = .updating(settings)
         defer { writeSeenMarks(for: host.id) }
         do {
@@ -508,6 +548,8 @@ package final class NotificationPreferencesStore {
                 try await operation(ceremony, token, files)
             }
             guard isCurrent(operationID, for: host) else { return }
+            knownKeys[host.id] = confirmed.isRegistered
+            noteOutcome(nil, for: host.id)
             states[host.id] = .idle(confirmed)
             // A new key has no file yet, and the projection only reports changes.
             if registers, !settings.isRegistered, pendingSeenMarks[host.id] == nil {
@@ -519,6 +561,7 @@ package final class NotificationPreferencesStore {
             }
         } catch {
             guard isCurrent(operationID, for: host) else { return }
+            noteOutcome(error, for: host.id)
             states[host.id] = .failed(message: Self.message(for: error), settings: settings)
         }
     }
@@ -540,12 +583,20 @@ package final class NotificationPreferencesStore {
     /// The gate the in-app banner reads (#77): the Host's confirmed notify
     /// flags, or nil when this device is not registered or the Host's truth
     /// is unknown (unreachable, still loading, never refreshed) — in which
-    /// case the banner fails closed, matching the plugin's semantics. A core
-    /// Host being read again keeps what it last confirmed until the read settles.
+    /// case the banner fails closed, matching the plugin's semantics. A Host
+    /// being read again or written keeps what it last confirmed until it
+    /// settles, and the user's choices narrow it at once.
     package func confirmedTriggers(for hostID: Host.ID) -> NotificationTriggerPreferences? {
-        let held = states[hostID] == .loading ? settingsDuringReRead[hostID] : nil
+        if let choices, !choices.wants(hostID) { return nil }
+        let held: HostSettings? =
+            switch states[hostID] {
+            case .loading, .updating: heldSettings[hostID]
+            case .idle, .failed, .unavailable, nil: nil
+            }
         guard let settings = confirmedSettings(for: hostID) ?? held, settings.isRegistered else { return nil }
-        return settings.notify
+        guard let choices else { return settings.notify }
+        return NotificationTriggerPreferences(
+            blocked: settings.notify.blocked, done: settings.notify.done && choices.done)
     }
 
     /// Whether a core Host may show a Live Activity: this device's confirmed

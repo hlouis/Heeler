@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import HeelerCore
+import HeelerChatCore
 
 /// SwiftUI's handle on `ChatTimelineController`.
 struct ChatTimelineEntryJumpRequest: Equatable, Sendable {
@@ -36,6 +38,7 @@ struct ChatTimelineView: UIViewControllerRepresentable {
     var jumpControlClearance: CGFloat = 0
     var artifactControlClearance: CGFloat = 0
     var entryJumpRequest: ChatTimelineEntryJumpRequest? = nil
+    var pinnedPromptHeight: CGFloat = 0
     /// Room at the trailing edge rows end short of, for chrome floating
     /// over it; the list still runs to the edge.
     var trailingReserve: CGFloat = 0
@@ -68,6 +71,7 @@ struct ChatTimelineView: UIViewControllerRepresentable {
         controller.setJumpControlClearance(jumpControlClearance)
         controller.setArtifactControlClearance(artifactControlClearance)
         controller.setTrailingReserve(trailingReserve)
+        controller.setPinnedPromptHeight(pinnedPromptHeight)
         controller.view.accessibilityElementsHidden = hidesFromAccessibility
         controller.apply(state)
         controller.setHoldingTopJump(isHoldingTopJump)
@@ -84,6 +88,7 @@ struct ChatTimelineView: UIViewControllerRepresentable {
         controller.setJumpControlClearance(jumpControlClearance)
         controller.setArtifactControlClearance(artifactControlClearance)
         controller.setTrailingReserve(trailingReserve)
+        controller.setPinnedPromptHeight(pinnedPromptHeight)
         controller.view.accessibilityElementsHidden = hidesFromAccessibility
         controller.apply(state)
         controller.refreshPreviousMessageAvailability()

@@ -9,6 +9,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 /// The virtual Host's files as a core transport's services read them.
 private struct VirtualHostServices: HostServices {
@@ -419,8 +420,8 @@ struct HerdrCoreChatTests {
         composer.replaceDraft(with: "second")
         _ = await composer.send(policy: policy)
 
-        #expect(afterFirst > settled)
-        #expect(await rig.checks > afterFirst)
+        #expect(afterFirst == settled)
+        #expect(await rig.checks == afterFirst)
         #expect(order.steps == ["confirm", "read", "confirm", "read"])
         chat.end()
         rig.store.setHosts([])
@@ -702,17 +703,17 @@ struct HerdrCoreChatTests {
         let id = UUID()
         chat.updateSends([AgentChatStore.SentMessage(id: id, text: "nothing records this", isDelivered: false)])
         #expect(await chat.confirmSessionBeforeSend() == nil)
-        #expect(await table.requests.count == 2)
+        #expect(await table.requests.count == 1)
 
         chat.updateSends([AgentChatStore.SentMessage(id: id, text: "nothing records this", isDelivered: true)])
         await chat.step()
-        #expect(await table.requests.count == 2)
+        #expect(await table.requests.count == 1)
 
         date.now = date.now.addingTimeInterval(AgentChatStore.Timing().echoTimeout + 1)
         await chat.step()
         #expect(chat.sendStatuses[id] == .overdue)
         await chat.step()
-        #expect(await table.requests.count == 2)
+        #expect(await table.requests.count == 1)
     }
 
     /// A Send whose answer was lost, once the Transcript shows the core delivered it.
@@ -774,7 +775,7 @@ struct HerdrCoreChatTests {
         await held.release()
 
         try await rig.waitUntil("Chat to follow the new one") { Self.isFollowing(chat, session: Self.second) }
-        #expect(await rig.checks == 2)
+        #expect(await rig.checks == 1)
         chat.end()
         rig.store.setHosts([])
     }
@@ -1145,32 +1146,17 @@ struct HerdrCoreChatTests {
     }
 
     @Test(arguments: [ChatAgentDeparture.restarting, .ended, .shell])
-    func aDepartureIsSaidOverAConversation(_ departure: ChatAgentDeparture) {
+    func aDepartureKeepsAConversationShown(_ departure: ChatAgentDeparture) {
         var conversation = ChatConversationSnapshot()
         conversation.transcript.entries = [
             ChatEntry(id: ChatEntryID("e0"), sourceOffset: 0, content: .assistant(ChatAssistantMessage(text: "said")))
         ]
         conversation.phase = .unavailable(.cannotTellSession(.claude))
 
-        let lines = ChatBannerLine.lines(
-            hostStatus: .connected, conversation: conversation, hasPendingEchoes: false, departure: departure)
-
-        #expect(lines == [.departure(departure)])
         #expect(
             ChatSurfacePresentation(
                 conversation: conversation, hasPendingEchoes: false, isHostConnected: true, departure: departure)
                 == .timeline)
-    }
-
-    @Test func aDepartureSaysWhatBecameOfTheAgent() {
-        #expect(
-            ChatBannerLine.departure(.restarting).text
-                == "Restarting… The program was lost. A new shell takes its place in a moment.")
-        #expect(
-            ChatBannerLine.departure(.ended).text == "The Agent ended. Its program exited, so it will not come back.")
-        #expect(
-            ChatBannerLine.departure(.shell).text
-                == "The Agent is gone. A shell runs in its Terminal now. Chat comes back with the next Agent it can read there.")
     }
 
     @Test(arguments: [ChatAgentDeparture.restarting, .ended, .shell])
@@ -1184,10 +1170,6 @@ struct HerdrCoreChatTests {
                 ChatSurfacePresentation(
                     conversation: conversation, hasPendingEchoes: false, isHostConnected: true, departure: departure)
                     == .departed(departure))
-            #expect(
-                ChatBannerLine.lines(
-                    hostStatus: .connected, conversation: conversation, hasPendingEchoes: false, departure: departure)
-                    .isEmpty)
         }
     }
 

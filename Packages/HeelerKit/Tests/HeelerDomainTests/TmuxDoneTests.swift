@@ -9,6 +9,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 /// Agent Status and Done per device on a tmux Host (ADR 0046), through
 /// `ConsoleStore` and the real tmux transport over a scripted Host: what the
@@ -20,10 +21,6 @@ struct TmuxDoneTests {
         address: "mac.example", username: "dev", serverKind: .tmux, tmuxPaths: ScriptedTmuxHost.paths())
     private let viewer = UUID()
     private let window = UUID()
-
-    private func suite() throws -> UserDefaults {
-        try #require(UserDefaults(suiteName: "tmux-done-\(UUID().uuidString)"))
-    }
 
     private func store(
         _ tmux: ScriptedTmuxHost, memory: HerdrCoreHostMemory = HerdrCoreHostMemory()
@@ -157,8 +154,8 @@ struct TmuxDoneTests {
         for tmux in [here, there] {
             await tmux.setPanes([Self.claude("state=done:app=claude-code:turn=1:blocked=0")])
         }
-        let thisDevice = try await store(here, memory: HerdrCoreHostMemory(defaults: try suite()))
-        let otherDevice = try await store(there, memory: HerdrCoreHostMemory(defaults: try suite()))
+        let thisDevice = try await store(here, memory: HerdrCoreHostMemory(defaults: InMemoryUserDefaults()))
+        let otherDevice = try await store(there, memory: HerdrCoreHostMemory(defaults: InMemoryUserDefaults()))
         defer {
             thisDevice.setHosts([])
             otherDevice.setHosts([])
@@ -231,7 +228,7 @@ struct TmuxDoneTests {
     // MARK: Host memory
 
     @Test func seenMarksSurviveARelaunchAndAnUnseenTurnStaysDone() async throws {
-        let defaults = try suite()
+        let defaults = InMemoryUserDefaults()
         let tmux = ScriptedTmuxHost()
         await tmux.setPanes([
             Self.claude("state=done:app=claude-code:turn=1:blocked=0"),
@@ -248,7 +245,7 @@ struct TmuxDoneTests {
     }
 
     @Test func anotherServerInstanceDropsTheOldInstancesSeenMarks() async throws {
-        let defaults = try suite()
+        let defaults = InMemoryUserDefaults()
         let memory = HerdrCoreHostMemory(defaults: defaults)
         let tmux = ScriptedTmuxHost()
         await tmux.setPanes([Self.claude("state=done:app=claude-code:turn=1:blocked=0")])
@@ -272,7 +269,7 @@ struct TmuxDoneTests {
     }
 
     @Test func aClosedPaneTakesItsSeenMark() async throws {
-        let memory = HerdrCoreHostMemory(defaults: try suite())
+        let memory = HerdrCoreHostMemory(defaults: InMemoryUserDefaults())
         let tmux = ScriptedTmuxHost()
         await tmux.setPanes([
             Self.claude("state=done:app=claude-code:turn=1:blocked=0"),

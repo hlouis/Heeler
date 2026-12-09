@@ -1,4 +1,5 @@
 import Foundation
+import HeelerCore
 
 /// What one Attach makes of its control client's events (ADR 0045): the
 /// bytes for a terminal that shows only its Pane, and the commands that get
@@ -196,8 +197,10 @@ package struct TmuxPaneFeed: Sendable {
         paneSize = (modes.width, modes.height)
         let history = paint.replies[.history]?.lines ?? capturedHistory
         capturedHistory = nil
+        var paintedModes = modes
+        if modes.inMode { paintedModes.bracketedPaste = bracketedPaste != .disabled }
         let bytes = TmuxPanePaint.bytes(
-            modes: modes,
+            modes: paintedModes,
             history: history,
             screen: paint.replies[.screen]?.lines ?? [],
             normalScreen: paint.replies[.normalScreen]?.lines ?? [],

@@ -9,6 +9,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 /// New Agent, New Terminal and New Workspace on a native Windows core Host,
 /// through `ConsoleStore` and the real `HerdrCoreSSHTransport`, with the exec and
@@ -153,7 +154,7 @@ struct HerdrCoreWindowsLaunchTests {
                 isAgentListed: { id in store.agents.contains { $0.id == id } },
                 programExit: { store.programExit(of: $0) },
                 recents: RecentLaunchStore(
-                    defaults: UserDefaults(suiteName: "windows-launch-\(UUID())") ?? .standard),
+                    defaults: InMemoryUserDefaults()),
                 offersDesktopAppNames: { store.capabilities(for: $0).namesNewWorkspaces },
                 offersConnectedWorktrees: { store.capabilities(for: $0).worktrees })
         }

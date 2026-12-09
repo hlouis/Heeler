@@ -1,5 +1,8 @@
 import Observation
 import SwiftUI
+import HeelerExtensionCore
+import HeelerCore
+import HeelerDomain
 
 
 
@@ -86,6 +89,7 @@ struct HostListView: View {
         usageStore: ((Host.ID) -> AgentUsageStore?)? = nil,
         openUsage: ((Host.ID) -> Void)? = nil,
         showsSetupGuide: Bool = false,
+        initialAction: HostSetupGuideAction? = nil,
         connectionStatuses: [Host.ID: EventsSessionStatus] = [:],
         standingFailures: [Host.ID: TransportError] = [:],
         latencies: [Host.ID: Duration] = [:],
@@ -109,6 +113,8 @@ struct HostListView: View {
         self.usageStore = usageStore
         self.openUsage = openUsage
         _isShowingSetupGuide = State(initialValue: showsSetupGuide)
+        _isScanningToPair = State(initialValue: initialAction == .scanToPair)
+        _isAddingHost = State(initialValue: initialAction == .addManually)
         self.connectionStatuses = connectionStatuses
         self.standingFailures = standingFailures
         self.latencies = latencies
@@ -151,12 +157,11 @@ struct HostListView: View {
                     } description: {
                         Text("Add a machine that runs Herdr, Tmux or Rex to get started.")
                     } actions: {
-                        Button("Scan to Pair", systemImage: "qrcode.viewfinder") {
-                            isScanningToPair = true
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Button("Add Manually") { isAddingHost = true }
-                        Button("Setup Guide") { isShowingSetupGuide = true }
+                        NoHostsEmptyActions(
+                            onScanToPair: { isScanningToPair = true },
+                            onAddManually: { isAddingHost = true },
+                            onSetupGuide: { isShowingSetupGuide = true }
+                        )
                     }
                 } else {
                     List {

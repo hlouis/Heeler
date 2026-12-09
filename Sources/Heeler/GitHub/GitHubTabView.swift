@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import HeelerCore
+import HeelerDomain
 
 /// Where the GitHub tab can start a Terminal on a Host, for a setup command.
 struct GitHubTerminalLink {
@@ -24,10 +26,11 @@ struct GitHubTabView: View {
     let terminals: GitHubTerminalLink?
     let send: GitHubSendLink?
     let write: GitHubWriteLink
+    var onAddHost: (() -> Void)? = nil
 
     var body: some View {
         NavigationStack(path: $path) {
-            GitHubListScreen(store: store, terminals: terminals, selection: nil)
+            GitHubListScreen(store: store, terminals: terminals, selection: nil, onAddHost: onAddHost)
                 .navigationDestination(for: GitHubItemLink.self) { link in
                     GitHubItemScreen(store: store, host: link.host, item: link.item, send: send, write: write)
                 }
@@ -43,6 +46,7 @@ struct GitHubListScreen: View {
     /// Beside an iPad's detail column, the row whose detail it shows; nil
     /// where a row pushes its detail instead.
     let selection: Binding<GitHubItem.ID?>?
+    var onAddHost: (() -> Void)? = nil
     @SceneStorage("github.kind") private var kind = GitHubItem.Kind.pullRequest
     @State private var filterSheet: GitHubFilterSheet?
     /// Where the bar ends on screen, which the header's title scrolls under.
@@ -69,6 +73,12 @@ struct GitHubListScreen: View {
                         Label("No Hosts", systemImage: "server.rack")
                     } description: {
                         Text("Add a Host in Hosts. Heeler reads pull requests and issues through the gh command there.")
+                    } actions: {
+                        if let onAddHost {
+                            EmptyStateActions {
+                                EmptyStateButton("Add Host", prominence: .primary, action: onAddHost)
+                            }
+                        }
                     }
                 }
             }

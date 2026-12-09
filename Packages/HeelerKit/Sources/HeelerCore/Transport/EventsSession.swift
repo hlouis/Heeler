@@ -178,11 +178,6 @@ package enum EventsSessionUpdate: Sendable, Equatable {
 /// thing yielded and therefore survive, and a shed `.connected`'s resync
 /// duty is covered by the marker.
 package actor EventsSession {
-    private enum Phase {
-        case suspended, active, ended
-    }
-
-    /// Status transitions and events, in order. Finishes after `end()`.
     package nonisolated let updates: AsyncStream<EventsSessionUpdate>
     private let updatesContinuation: AsyncStream<EventsSessionUpdate>.Continuation
     /// Successful herdr ping round trips on the Host's live SSH connection.
@@ -231,76 +226,40 @@ package actor EventsSession {
     package private(set) var droppedUpdateCount = 0
 
     private var subscriptions: [EventSubscription]
+    /// Whether `subscriptions` was installed through `updateSubscriptions`
+    /// rather than given at init. Only an installed set is carried into a new
+    /// connection as a seed: the starting set is the caller's own request,
+    /// and a refusal of it is the Host's answer to the caller.
+    private var subscriptionsWereInstalled = false
+    /// Whether `subscriptions` is an installed set carried from before the
+    /// current connection rather than from a snapshot taken on it. A seed's
+    /// pane-scoped entries and `workspace.reordered` are unproven here, so a
+    /// Host that refuses the seed is asked again without them (see
+    /// `dropSnapshotSubscriptions`).
+    private var subscriptionsAreSeed = false
     private let connect: @Sendable () async throws -> any Transport
-    private let reconnectPolicy: ReconnectPolicy
     private let keepalive: KeepalivePolicy?
     private let terminalWaiterDidRegister: (@Sendable () -> Void)?
 
-    /// Bounded probe deadline after an OS network path change, so a half-open
-    /// dead TCP socket on the old interface is dropped promptly instead of
-    /// waiting out the full 30-second keepalive window.
     package static let networkChangeProbeTimeout: Duration = .seconds(3)
     package static let foregroundRevalidateTimeout: Duration = .seconds(5)
 
-    private var phase: Phase = .suspended
-    /// Consumed once after a network-change probe fails so the replacement
-    /// dial starts immediately instead of sleeping `ReconnectPolicy.initialDelay`.
-    private var skipNextReconnectDelay = false
-    /// The Host's live Transport. It never escapes this module; consumers
-    /// use `withTransport` or `withTerminalTransport` so replacement and
-    /// terminal admission remain local.
+    private var stateMachine: HostSessionStateMachine
     private var currentTransport: (any Transport)?
-    /// Monotonic identity for the installed Transport. Subscription-only
-    /// reconnects reuse the same Transport and therefore do not advance it.
-    package private(set) var transportGeneration: UInt64 = 0
-    private var hasEstablishedTransport = false
-    /// Set when the connection can no longer be trusted even though it may
-    /// still look alive (a timed-out request or keepalive ping): the next
-    /// reconnect replaces the transport instead of reusing it.
-    private var transportSuspect = false
-    /// The keepalive failure that forced the current teardown, surfaced in
-    /// the following `.reconnecting` status.
-    private var pendingKeepaliveFailure: TransportError?
-    /// The most recent proof the connection is alive: the connect-path ping,
-    /// a successful RPC through `withTransport`, an arriving event, or an
-    /// answered keepalive. The keepalive loop skips its ping while this is
-    /// fresher than its interval (see `KeepalivePolicy.interval`).
+    package var transportGeneration: UInt64 { stateMachine.connectionGeneration }
     private var lastConnectionActivity: ContinuousClock.Instant?
-    /// Set while `updateSubscriptions` tears the live channel down on
-    /// purpose: the run loop then re-subscribes immediately — same
-    /// connection, no backoff, no `.reconnecting` — instead of treating the
-    /// graceful stream end as a failure.
-    private var resubscribeRequested = false
     private var liveStream: HerdrEventStream?
-    /// Identifies the current activation so a cancelled connection attempt
-    /// cannot install itself after a later resume has already started.
-    private var activationGeneration: UInt64 = 0
     private var runTask: Task<Void, Never>?
     private var keepaliveTask: Task<Void, Never>?
-    /// Foreground checks and timed-out callers share one bounded probe.
-    private var connectionProbe: (id: UUID, deadline: ContinuousClock.Instant, task: Task<Bool, Never>)?
-    private var skipDelayOnProbeFailure = false
+    private var connectionProbeTask: (token: UInt64, task: Task<Bool, Never>)?
     private var backoffSleep: Task<Void, any Error>?
-    private var backoffGeneration: UInt64?
-    /// The most recently enqueued lifecycle transition; each new one chains
-    /// behind it, so transitions never interleave across the suspension
-    /// points inside a teardown (see the actor doc).
+    private var backoffToken: UInt64?
     private var lifecycleTransition: Task<Void, Never>?
-    /// Each target has one owner, with at most five live PTYs per Host.
-    /// A permit spans the operation and explicit channel teardown.
     private var terminalsInUse: Set<TerminalAttachTarget?> = []
     private var terminalWaiters: [TerminalWaiter] = []
     private var terminalIdleWaiters: [CheckedContinuation<Void, Never>] = []
     private var terminalTransportWaiters: [TerminalTransportWaiter] = []
-    /// `withTransport` callers waiting for a Transport an active run loop is
-    /// installing (a silent replacement — no status change, unlike the
-    /// `.reconnecting` cycles).
     private var transportWaiters: [TransportWaiter] = []
-    /// An action-required connection failure is sticky until the user starts a
-    /// new activation. Requests arriving after the failed run must receive the
-    /// real failure instead of waiting for work that no longer exists.
-    private var terminalTransportFailure: TransportError?
-    private var isWindingDown = false
 
     package init(
         subscriptions: [EventSubscription],
@@ -312,12 +271,9 @@ package actor EventsSession {
     ) {
         self.subscriptions = subscriptions
         self.connect = connect
-        self.reconnectPolicy = reconnectPolicy
+        self.stateMachine = HostSessionStateMachine(reconnectPolicy: reconnectPolicy)
         self.keepalive = keepalive
         self.terminalWaiterDidRegister = terminalWaiterDidRegister
-        // Bounded (#22): dropping is safe because every drop is surfaced
-        // through `yieldUpdate`'s marker; see the actor doc for the policy
-        // and HerdrEventStream.bufferLimit for the sizing rationale.
         (updates, updatesContinuation) = AsyncStream.makeStream(
             of: EventsSessionUpdate.self,
             bufferingPolicy: .bufferingNewest(updatesBufferLimit))
@@ -403,8 +359,11 @@ package actor EventsSession {
     }
 
     private func stopConnecting() async {
-        guard liveStream == nil else { return }
-        await deactivate()
+        guard case .windDown(let status) = stateMachine.cancelConnecting(hasLiveLink: liveStream != nil) else {
+            return
+        }
+        await windDown()
+        yieldUpdate(.status(status))
     }
 
     /// Terminal teardown: like `suspend()`, then finishes `updates` for
@@ -422,15 +381,20 @@ package actor EventsSession {
     /// path. While suspended or between reconnects the new set simply takes
     /// effect on the next subscribe. No-op when the set is unchanged.
     ///
-    /// Pane-scoped entries survive only as long as the subscription that
-    /// carries them: any disconnect drops them (see `dropSnapshotSubscriptions`),
+    /// The set a connection ends with seeds the next one, so a Host whose
+    /// panes did not change is subscribed once and this call is then a no-op.
+    /// A seed the Host refuses is dropped (see `dropSnapshotSubscriptions`),
     /// so callers must reinstall the set after every `.connected` rather than
     /// assume the last one is still in force.
     package func updateSubscriptions(_ subscriptions: [EventSubscription]) async {
         guard self.subscriptions != subscriptions else { return }
         self.subscriptions = subscriptions
-        guard phase == .active, let stream = liveStream else { return }
-        resubscribeRequested = true
+        subscriptionsWereInstalled = true
+        guard let stream = liveStream, stateMachine.requestResubscribe() else {
+            subscriptionsAreSeed = true
+            return
+        }
+        subscriptionsAreSeed = false
         await stream.end()
     }
 
@@ -544,14 +508,15 @@ package actor EventsSession {
     /// loop re-checks the mark once its subscribe returns.
     private func distrust(_ transport: any Transport) async {
         guard isSameTransport(currentTransport, transport) else { return }
-        cancelConnectionProbe()
-        setCheckingConnection(true)
-        transportSuspect = true
-        currentTransport = nil
         let stream = liveStream
-        if stream != nil {
-            resubscribeRequested = true
-        }
+        guard stateMachine.distrustTransport(
+            generation: stateMachine.activationGeneration,
+            hasLiveStream: stream != nil)
+        else { return }
+        connectionProbeTask?.task.cancel()
+        connectionProbeTask = nil
+        setCheckingConnection(true)
+        currentTransport = nil
         await transport.abandon()
         await stream?.end()
     }
@@ -570,10 +535,10 @@ package actor EventsSession {
     /// establishing one — the next Transport it installs.
     private func awaitUsableTransport() async throws -> any Transport {
         if let transport = currentTransport { return transport }
-        guard phase == .active, !isWindingDown, runTask != nil else {
+        guard stateMachine.phase == .active, !stateMachine.isWindingDown, runTask != nil else {
             throw TransportError.sshUnreachable(detail: String(localized: "The Host is not connected."))
         }
-        if let terminalTransportFailure { throw terminalTransportFailure }
+        if let terminalTransportFailure = stateMachine.terminalFailure { throw terminalTransportFailure }
         let id = UUID()
         try Task.checkCancellation()
         return try await withTaskCancellationHandler {
@@ -629,70 +594,49 @@ package actor EventsSession {
         }
     }
 
-    /// Every activation announces `.connecting` synchronously before `run`
-    /// is spawned — a first dial, a return from Suspended, and a Reconnect
-    /// Request from Connected, Reconnecting or Failed alike. Automatic
-    /// iterations inside this activation stay `.reconnecting`.
     private func activate() {
-        guard phase == .suspended else { return }
-        phase = .active
-        terminalTransportFailure = nil
-        activationGeneration &+= 1
-        let generation = activationGeneration
-        yieldUpdate(.status(.connecting))
+        guard case .startRun(let generation, let status) = stateMachine.resume() else { return }
+        yieldUpdate(.status(status))
         runTask = Task { await self.run(generation: generation) }
     }
 
-    /// Restarts the current activation. `.connecting` is announced and the
-    /// generation advances before teardown, so a consumer never observes the
-    /// previous `.connected` against a Transport that `windDown` has already
-    /// removed. The old `run` sees the generation change and cannot install
-    /// a Transport into this activation.
     private func restart() async {
-        guard phase == .active else {
-            activate()
+        switch stateMachine.retry() {
+        case .ignored:
             return
+        case .startRun(let generation, let status):
+            yieldUpdate(.status(status))
+            runTask = Task { await self.run(generation: generation) }
+        case .windDownAndStartRun(let generation, let status, let abandon):
+            yieldUpdate(.status(status))
+            await windDown(abandon: abandon)
+            guard stateMachine.isActivationCurrent(generation) else { return }
+            runTask = Task { await self.run(generation: generation) }
         }
-        activationGeneration &+= 1
-        let generation = activationGeneration
-        yieldUpdate(.status(.connecting))
-        await windDown(abandon: true)
-        guard phase == .active, activationGeneration == generation else { return }
-        runTask = Task { await self.run(generation: generation) }
     }
 
     private func deactivate() async {
-        guard phase == .active else { return }
-        phase = .suspended
+        guard case .windDown(let status) = stateMachine.suspend() else { return }
         await windDown()
-        yieldUpdate(.status(.suspended))
+        yieldUpdate(.status(status))
     }
 
     private func finish() async {
-        guard phase != .ended else { return }
-        phase = .ended
+        guard case .windDown(let status) = stateMachine.stop() else { return }
         await windDown()
-        yieldUpdate(.status(.ended))
+        yieldUpdate(.status(status))
         updatesContinuation.finish()
         latencyContinuation.finish()
         terminalTransportContinuation.finish()
     }
 
-    /// The single gate every update leaves through: yields it and, when the
-    /// bounded buffer sheds something to make room, follows up with the drop
-    /// marker. One marker covers every update shed before it; a marker that
-    /// is later shed itself lands right back here and is re-armed (see
-    /// `HerdrEvent.eventsDropped`).
     private func yieldUpdate(_ update: EventsSessionUpdate) {
-        // Ordered before the yield, so no consumer can observe a status that
-        // ends a connection while `currentLatency` still holds that
-        // connection's measurement.
         if case .status(let status) = update, status != .connected {
             latencyBox.withLock { $0 = nil }
             routeIDBox.withLock { $0 = nil }
         }
         if case .status(let status) = update,
-            status != .connected || connectionProbe == nil
+            status != .connected || stateMachine.activeProbe == nil
         {
             checkingConnectionBox.withLock { $0 = false }
         }
@@ -718,14 +662,7 @@ package actor EventsSession {
         await task.value
     }
 
-    // MARK: Reconnect loop
-
-    /// One activation's lifetime: connect/subscribe, stream, and reconnect
-    /// with bounded backoff, until the phase or generation changes. A stale
-    /// run may outlive suspend while an SSH bridge ignores cancellation, but
-    /// it can never install a Transport into a newer activation.
     private func run(generation: UInt64) async {
-        var attempt = 0
         while activationIsCurrent(generation) {
             let stream: HerdrEventStream
             do {
@@ -734,68 +671,74 @@ package actor EventsSession {
                     await stream.end()
                     break
                 }
-                if transportSuspect, let failure = pendingKeepaliveFailure {
+                if stateMachine.isTransportSuspect, let failure = stateMachine.takePendingKeepaliveFailure() {
                     await stream.end()
                     throw failure
                 }
             } catch {
                 guard activationIsCurrent(generation) else { break }
-                let failure = pendingKeepaliveFailure ?? Self.transportFailure(error)
-                pendingKeepaliveFailure = nil
-                if failure == .timedOut {
-                    transportSuspect = true
+                let subscribeFailure = (error as? SubscribeFailure).map {
+                    Self.transportFailure($0.underlying)
                 }
-                if Self.namesAMissingPane(failure), dropSnapshotSubscriptions() {
+                let failure =
+                    stateMachine.takePendingKeepaliveFailure()
+                    ?? subscribeFailure ?? Self.transportFailure(error)
+                if failure == .timedOut {
+                    stateMachine.markTransportSuspect(generation: generation)
+                }
+                let hostRefusedSeed = subscriptionsAreSeed && subscribeFailure.map(Self.isRejection) == true
+                if Self.namesAMissingPane(failure) || hostRefusedSeed, dropSnapshotSubscriptions() {
                     continue
                 }
-                guard failure.isRetryable else {
-                    terminalTransportFailure = failure
-                    failTerminalTransportWaiters(failure, for: generation)
-                    failTransportWaiters(failure)
-                    yieldUpdate(.status(.failed(failure)))
-                    return
+                if subscribeFailure != nil {
+                    dropSnapshotSubscriptions()
                 }
-                failTransportWaiters(failure)
-                dropSnapshotSubscriptions()
-                attempt += 1
-                await emitReconnectingAndBackOff(
-                    attempt: attempt, failure: failure, generation: generation)
-                continue
+                switch stateMachine.connectFailed(failure, generation: generation) {
+                case .ignored:
+                    return
+                case .fail(let terminal):
+                    failTerminalTransportWaiters(terminal, for: generation)
+                    failTransportWaiters(terminal)
+                    yieldUpdate(.status(.failed(terminal)))
+                    return
+                case .scheduleBackoff(_, let delay, let token, let status):
+                    failTransportWaiters(failure)
+                    await emitReconnectingAndBackOff(
+                        status: status, delay: delay, generation: generation, token: token)
+                    continue
+                case .reconnectImmediately(_, let status):
+                    failTransportWaiters(failure)
+                    yieldUpdate(.status(status))
+                    continue
+                }
             }
             if !activationIsCurrent(generation) {
                 await stream.end()
                 break
             }
-            if transportSuspect || currentTransport == nil {
+            if stateMachine.isTransportSuspect || currentTransport == nil {
                 await stream.end()
                 continue
             }
+            guard case .connected = stateMachine.connectSucceeded(
+                generation: generation,
+                resetAttempt: true,
+                alwaysAnnounce: true)
+            else {
+                await stream.end()
+                break
+            }
             liveStream = stream
-            attempt = 0
-            pendingKeepaliveFailure = nil
             yieldUpdate(.status(.connected))
             startKeepalive(stream: stream)
 
             var streamFailure: TransportError?
             do {
                 for try await event in stream.events {
-                    // Teardown cancels this task but deliberately does not
-                    // await it (see `windDown`), and a channel closed with
-                    // events still buffered delivers them before finishing.
-                    // Without this check those late events would be yielded
-                    // *after* the terminal `.suspended`/`.ended` status and,
-                    // under a full bounded buffer, shed it — breaking the
-                    // guarantee that a terminal transition is the last thing
-                    // the consumer sees. Discarding them is safe: `.suspended`
-                    // already declares everything since the last `.connected`
-                    // stale, and the `.connected` that follows a resume
-                    // obliges a fresh snapshot anyway.
                     guard activationIsCurrent(generation) else { break }
                     noteConnectionActivity()
                     yieldUpdate(.event(event))
                 }
-                // Graceful finish: the channel was ended explicitly, by
-                // suspend()/end() or by a failed keepalive.
             } catch {
                 streamFailure = Self.transportFailure(error)
             }
@@ -804,44 +747,63 @@ package actor EventsSession {
                 liveStream = nil
             }
             guard activationIsCurrent(generation) else { break }
-            if resubscribeRequested {
-                resubscribeRequested = false
-                if pendingKeepaliveFailure == nil {
-                    continue
-                }
-            }
-            let failure =
-                pendingKeepaliveFailure ?? streamFailure
+            let fallbackFailure =
+                streamFailure
                 ?? .channelFailed(detail: String(localized: "events stream ended unexpectedly"))
-            pendingKeepaliveFailure = nil
-            guard failure.isRetryable else {
-                terminalTransportFailure = failure
-                failTerminalTransportWaiters(failure, for: generation)
-                failTransportWaiters(failure)
-                yieldUpdate(.status(.failed(failure)))
+            switch stateMachine.streamDropped(fallbackFailure, generation: generation) {
+            case .ignored:
+                break
+            case .resubscribeOnCurrentConnection, .reopenOnCurrentConnection:
+                continue
+            case .fail(let terminal):
+                failTerminalTransportWaiters(terminal, for: generation)
+                failTransportWaiters(terminal)
+                yieldUpdate(.status(.failed(terminal)))
                 return
+            case .scheduleBackoff(_, let delay, let token, let status):
+                let effectiveFailure: TransportError
+                if case .reconnecting(_, _, let statusFailure) = status {
+                    effectiveFailure = statusFailure
+                } else {
+                    effectiveFailure = fallbackFailure
+                }
+                failTransportWaiters(effectiveFailure)
+                subscriptionsAreSeed = subscriptionsWereInstalled
+                await emitReconnectingAndBackOff(
+                    status: status, delay: delay, generation: generation, token: token)
+            case .reconnectImmediately(_, let status):
+                let effectiveFailure: TransportError
+                if case .reconnecting(_, _, let statusFailure) = status {
+                    effectiveFailure = statusFailure
+                } else {
+                    effectiveFailure = fallbackFailure
+                }
+                failTransportWaiters(effectiveFailure)
+                subscriptionsAreSeed = subscriptionsWereInstalled
+                yieldUpdate(.status(status))
             }
-            failTransportWaiters(failure)
-            dropSnapshotSubscriptions()
-            attempt += 1
-            await emitReconnectingAndBackOff(
-                attempt: attempt, failure: failure, generation: generation)
         }
     }
 
     /// Discards snapshot-derived subscriptions, keeping baseline global ones.
-    /// workspace.reordered requires protocol 19; a new connection must prove
-    /// that capability again before it is included alongside its Pane set.
-    /// Returns whether the set actually changed.
+    /// workspace.reordered requires protocol 19, which only a snapshot on the
+    /// current connection proves. Returns whether the set actually changed.
     ///
     /// Pane-scoped entries are derived from a snapshot, and herdr rejects an
     /// entire `events.subscribe` when a single one names a pane that has
-    /// exited (verified against 0.7.5). Keeping them across a disconnect
-    /// would let one dead pane wedge the Host offline permanently, because
-    /// the reconnect loop would resend the same doomed set forever and the
-    /// `.connected` that refreshes it would never arrive. Every `.connected`
-    /// already obliges the consumer to re-snapshot, and that resync
-    /// reinstalls the pane set through `updateSubscriptions`.
+    /// exited (verified against 0.7.5). Resending them after a failure would
+    /// let one dead pane wedge the Host offline permanently, because the
+    /// reconnect loop would resend the same doomed set forever and the
+    /// `.connected` that refreshes it would never arrive.
+    ///
+    /// A set carried into a new connection is therefore offered once. It
+    /// spares the second subscribe and snapshot when the Host's panes did not
+    /// change, which is the usual return from background. Any failure of
+    /// that subscribe drops it: a refusal from the Host is retried at once on
+    /// the same connection, and a link failure takes the ordinary reconnect.
+    /// A dial or ping that fails says nothing about the set and keeps it.
+    /// Every `.connected` already obliges the consumer to re-snapshot, and
+    /// that resync reinstalls the pane set through `updateSubscriptions`.
     @discardableResult
     private func dropSnapshotSubscriptions() -> Bool {
         let globalsOnly = subscriptions.filter { subscription in
@@ -860,6 +822,25 @@ package actor EventsSession {
         return code == "pane_not_found"
     }
 
+    private static func isRejection(_ failure: TransportError) -> Bool {
+        if case .apiRejected = failure { return true }
+        return false
+    }
+
+    /// An `events.subscribe` that failed, as opposed to the dial or ping
+    /// around it, so the run loop knows the subscription set was tried.
+    private struct SubscribeFailure: Error {
+        let underlying: any Error
+    }
+
+    private func subscribe(on transport: any Transport) async throws -> HerdrEventStream {
+        do {
+            return try await transport.subscribeToEvents(subscriptions)
+        } catch {
+            throw SubscribeFailure(underlying: error)
+        }
+    }
+
     private func ensureTransportAndSubscribe(
         for generation: UInt64
     ) async throws -> HerdrEventStream {
@@ -867,14 +848,29 @@ package actor EventsSession {
             throw TransportError.cancelled
         }
         if let transport = currentTransport {
-            if !transportSuspect, await transport.isConnected {
-                return try await transport.subscribeToEvents(subscriptions)
+            if !stateMachine.isTransportSuspect, await transport.isConnected {
+                return try await subscribe(on: transport)
             }
             cancelConnectionProbe()
             currentTransport = nil
             await transport.abandon()
         }
-        let transport = try await connect()
+        // Whatever installed the set, a new connection has not proven it:
+        // a silent replacement may reach a Host that refuses part of it.
+        subscriptionsAreSeed = subscriptionsWereInstalled
+        // The whole dial: route, overlay node, SSH handshake, login and the
+        // Host facts read.
+        // A failed dial is recorded under its own name, apart from the rest.
+        let dial = PerfTrace.beginInterval("host.connect")
+        let failedDial = PerfTrace.beginInterval("host.connect.failed")
+        let transport: any Transport
+        do {
+            transport = try await connect()
+            PerfTrace.endInterval(dial)
+        } catch {
+            PerfTrace.endInterval(failedDial)
+            throw error
+        }
         guard activationIsCurrent(generation) else {
             try? await transport.close()
             throw TransportError.cancelled
@@ -883,7 +879,7 @@ package actor EventsSession {
         async let latencyProbe = measureLatency(on: transport)
         async let subscribeAttempt: Result<HerdrEventStream, any Error> = {
             do { return .success(try await transport.subscribeToEvents(requestedSubscriptions)) }
-            catch { return .failure(error) }
+            catch { return .failure(SubscribeFailure(underlying: error)) }
         }()
         let latency: Duration
         do {
@@ -892,76 +888,73 @@ package actor EventsSession {
                 throw TransportError.cancelled
             }
         } catch {
-            if case .success(let orphaned) = await subscribeAttempt {
+            switch await subscribeAttempt {
+            case .success(let orphaned):
                 await orphaned.end()
+            case .failure:
+                // The set was tried and failed too; this connection will not
+                // say why, so the next one starts without it.
+                if activationIsCurrent(generation), subscriptions == requestedSubscriptions {
+                    dropSnapshotSubscriptions()
+                }
             }
             try? await transport.close()
             throw error
         }
+        guard let installedGeneration = stateMachine.markTransportEstablished(generation: generation) else {
+            if case .success(let orphaned) = await subscribeAttempt {
+                await orphaned.end()
+            }
+            try? await transport.close()
+            throw TransportError.cancelled
+        }
         publishLatency(latency)
         routeIDBox.withLock { $0 = transport.routeID }
-        transportSuspect = false
-        terminalTransportFailure = nil
         noteConnectionActivity()
         currentTransport = transport
-        if hasEstablishedTransport {
-            transportGeneration &+= 1
-        } else {
-            hasEstablishedTransport = true
-        }
-        transportGenerationBox.withLock { $0 = transportGeneration }
-        terminalTransportContinuation.yield(transportGeneration)
+        transportGenerationBox.withLock { $0 = installedGeneration }
+        terminalTransportContinuation.yield(installedGeneration)
         resumeTerminalTransportWaiters(
             with: transport,
             activationGeneration: generation,
-            transportGeneration: transportGeneration)
+            transportGeneration: installedGeneration)
         if subscriptions == requestedSubscriptions {
             return try await subscribeAttempt.get()
         }
         if case .success(let orphaned) = await subscribeAttempt {
             await orphaned.end()
         }
-        return try await transport.subscribeToEvents(subscriptions)
+        return try await subscribe(on: transport)
     }
 
     private func activationIsCurrent(_ generation: UInt64) -> Bool {
-        phase == .active && activationGeneration == generation && !Task.isCancelled
+        stateMachine.isActivationCurrent(generation) && !Task.isCancelled
     }
 
     private func emitReconnectingAndBackOff(
-        attempt: Int,
-        failure: TransportError,
-        generation: UInt64
+        status: EventsSessionStatus,
+        delay: Duration,
+        generation: UInt64,
+        token: UInt64
     ) async {
-        if skipNextReconnectDelay {
-            skipNextReconnectDelay = false
-            yieldUpdate(.status(.reconnecting(attempt: attempt, delay: .zero, failure: failure)))
-            return
-        }
-        let delay = reconnectPolicy.delay(beforeAttempt: attempt)
-        yieldUpdate(.status(.reconnecting(attempt: attempt, delay: delay, failure: failure)))
+        yieldUpdate(.status(status))
         let sleep = Task { try await Task.sleep(for: delay) }
         backoffSleep = sleep
-        backoffGeneration = generation
+        backoffToken = token
         try? await sleep.value
-        if backoffGeneration == generation {
+        if backoffToken == token {
             backoffSleep = nil
-            backoffGeneration = nil
+            backoffToken = nil
         }
+        _ = stateMachine.timerFired(generation: generation, token: token)
     }
 
-    /// Ends the current activation and closes everything. The run task is
-    /// cancelled but deliberately not awaited: a stalled SSH operation may
-    /// ignore task cancellation. Generation checks
-    /// make any late result harmless, while an installed Transport is still
-    /// closed explicitly before lifecycle teardown returns.
     private func windDown(abandon: Bool = false) async {
-        isWindingDown = true
         failTerminalTransportWaiters(TransportError.cancelled)
         failTransportWaiters(TransportError.cancelled)
         backoffSleep?.cancel()
         backoffSleep = nil
-        backoffGeneration = nil
+        backoffToken = nil
         stopKeepalive()
         cancelConnectionProbe()
         let task = runTask
@@ -972,9 +965,6 @@ package actor EventsSession {
         let transport = currentTransport
         currentTransport = nil
         if abandon {
-            // Abandon the underlying SSH transport first so a dead or busy
-            // link unwinds the events channel immediately instead of stalling
-            // a route switch or reconnect.
             if let transport {
                 await transport.abandon()
             }
@@ -983,9 +973,6 @@ package actor EventsSession {
             }
         } else {
             if let stream {
-                // End the events channel before closing the transport it rides on.
-                // Otherwise close can queue behind the still-running reader on the
-                // same SSH session and turn a bounded teardown into an unbounded one.
                 await stream.end()
             }
             if let transport {
@@ -993,14 +980,9 @@ package actor EventsSession {
             }
         }
         await waitForTerminalIdle()
-        transportSuspect = false
-        skipNextReconnectDelay = false
-        pendingKeepaliveFailure = nil
-        resubscribeRequested = false
         lastConnectionActivity = nil
-        terminalTransportFailure = nil
-        dropSnapshotSubscriptions()
-        isWindingDown = false
+        subscriptionsAreSeed = subscriptionsWereInstalled
+        stateMachine.completeWindDown()
     }
 
     // MARK: Keepalive
@@ -1026,9 +1008,9 @@ package actor EventsSession {
     }
 
     private func cancelConnectionProbe() {
-        connectionProbe?.task.cancel()
-        connectionProbe = nil
-        skipDelayOnProbeFailure = false
+        _ = stateMachine.cancelProbe()
+        connectionProbeTask?.task.cancel()
+        connectionProbeTask = nil
     }
 
     private func checkConnection(
@@ -1038,49 +1020,80 @@ package actor EventsSession {
         timeout overrideTimeout: Duration? = nil,
         skipDelayOnFailure: Bool = false
     ) -> Task<Bool, Never>? {
-        guard phase == .active,
-            isSameTransport(currentTransport, transport)
-        else { return nil }
+        guard isSameTransport(currentTransport, transport) else { return nil }
         let policy = keepalive ?? .default
         let warningDelay = warningDelayOverride ?? policy.warningDelay
-        let deadline = ContinuousClock.now.advanced(
-            by: overrideTimeout
-                ?? (fromRequestTimeout ? policy.timeout - policy.warningDelay : policy.timeout))
-        if let probe = connectionProbe {
-            if skipDelayOnFailure { skipDelayOnProbeFailure = true }
-            guard probe.deadline > deadline else { return probe.task }
-            probe.task.cancel()
-            connectionProbe = nil
+        let effectiveTimeout = overrideTimeout
+            ?? (fromRequestTimeout ? policy.timeout - policy.warningDelay : policy.timeout)
+        let decision = stateMachine.requestProbe(
+            now: .now,
+            timeout: effectiveTimeout,
+            skipDelayOnFailure: skipDelayOnFailure || overrideTimeout != nil,
+            replaceOnlyIfExplicitTimeout: false,
+            hasExplicitTimeout: true,
+            requireConnected: false)
+        switch decision {
+        case .ignored:
+            return nil
+        case .join(let token):
+            guard let existing = connectionProbeTask, existing.token == token else { return nil }
+            return existing.task
+        case .start(let token, let generation, let deadline):
+            return spawnConnectionProbe(
+                transport,
+                token: token,
+                generation: generation,
+                warningDelay: warningDelay,
+                deadline: deadline)
+        case .replace(let cancelToken, let startToken, let generation, let deadline):
+            if connectionProbeTask?.token == cancelToken {
+                connectionProbeTask?.task.cancel()
+                connectionProbeTask = nil
+            }
+            return spawnConnectionProbe(
+                transport,
+                token: startToken,
+                generation: generation,
+                warningDelay: warningDelay,
+                deadline: deadline)
         }
-        let id = UUID()
-        let generation = activationGeneration
-        skipDelayOnProbeFailure = skipDelayOnFailure || overrideTimeout != nil
+    }
+
+    private func spawnConnectionProbe(
+        _ transport: any Transport,
+        token: UInt64,
+        generation: UInt64,
+        warningDelay: Duration,
+        deadline: ContinuousClock.Instant
+    ) -> Task<Bool, Never> {
         let task = Task {
             let recovered = await self.runConnectionProbe(
                 transport,
                 generation: generation,
-                id: id,
+                token: token,
                 warningDelay: warningDelay,
                 deadline: deadline)
-            if self.connectionProbe?.id == id {
-                self.connectionProbe = nil
-                self.skipDelayOnProbeFailure = false
+            self.stateMachine.finishProbe(token: token)
+            if self.connectionProbeTask?.token == token {
+                self.connectionProbeTask = nil
             }
             return recovered
         }
-        connectionProbe = (id, deadline, task)
+        connectionProbeTask = (token, task)
         return task
     }
 
     private func runConnectionProbe(
-        _ transport: any Transport, generation: UInt64, id: UUID,
+        _ transport: any Transport,
+        generation: UInt64,
+        token: UInt64,
         warningDelay: Duration,
         deadline: ContinuousClock.Instant
     ) async -> Bool {
         let policy = keepalive ?? .default
         let warning = Task {
             do { try await Task.sleep(for: warningDelay) } catch { return }
-            guard connectionProbe?.id == id, activationIsCurrent(generation),
+            guard stateMachine.isProbeCurrent(token, generation: generation),
                 isSameTransport(currentTransport, transport)
             else { return }
             setCheckingConnection(true)
@@ -1093,10 +1106,8 @@ package actor EventsSession {
                 _ = try await AsyncDeadline.run(for: remaining) {
                     try await transport.ping(timeout: remaining)
                 }
-                // A same-Transport subscription reinstall must not cancel an SSH
-                // channel open. Only this activation and connection own the result.
-                guard connectionProbe?.id == id, activationIsCurrent(generation),
-                    isSameTransport(currentTransport, transport)
+                guard isSameTransport(currentTransport, transport),
+                    stateMachine.probeSucceeded(token: token, generation: generation)
                 else { return false }
                 publishLatency(started.duration(to: .now))
                 noteConnectionActivity()
@@ -1107,7 +1118,7 @@ package actor EventsSession {
             } catch TransportError.cancelled {
                 return false
             } catch {
-                guard connectionProbe?.id == id, activationIsCurrent(generation),
+                guard stateMachine.isProbeCurrent(token, generation: generation),
                     isSameTransport(currentTransport, transport)
                 else { return false }
                 let failure: TransportError = error is AsyncDeadlineError
@@ -1118,12 +1129,10 @@ package actor EventsSession {
                     do { try await Task.sleep(for: policy.probeRetryDelay) } catch { return false }
                     continue
                 }
-                guard connectionProbe?.id == id, activationIsCurrent(generation),
-                    isSameTransport(currentTransport, transport)
+                guard isSameTransport(currentTransport, transport),
+                    case .tearDownConnection = stateMachine.probeFailed(
+                        failure, token: token, generation: generation)
                 else { return false }
-                transportSuspect = true
-                if skipDelayOnProbeFailure { skipNextReconnectDelay = true }
-                pendingKeepaliveFailure = failure
                 if liveStream == nil { setCheckingConnection(true) }
                 if isSameTransport(currentTransport, transport) {
                     currentTransport = nil
@@ -1247,23 +1256,23 @@ package actor EventsSession {
                 (continuation: CheckedContinuation<TerminalTransportReady, any Error>) in
                 if Task.isCancelled {
                     continuation.resume(throwing: CancellationError())
-                } else if isWindingDown || phase == .ended {
+                } else if stateMachine.isWindingDown || stateMachine.phase == .ended {
                     continuation.resume(throwing: TransportError.cancelled)
-                } else if phase == .active, !transportSuspect,
+                } else if stateMachine.canUseTransport,
                     let transport = currentTransport
                 {
                     continuation.resume(
                         returning: TerminalTransportReady(
                             transport: transport,
-                            activationGeneration: activationGeneration,
-                            transportGeneration: transportGeneration))
-                } else if let terminalTransportFailure {
+                            activationGeneration: stateMachine.activationGeneration,
+                            transportGeneration: stateMachine.connectionGeneration))
+                } else if let terminalTransportFailure = stateMachine.terminalFailure {
                     continuation.resume(throwing: terminalTransportFailure)
                 } else {
                     terminalTransportWaiters.append(
                         TerminalTransportWaiter(
                             id: id,
-                            activationGeneration: phase == .active ? activationGeneration : nil,
+                            activationGeneration: stateMachine.phase == .active ? stateMachine.activationGeneration : nil,
                             continuation: continuation))
                     terminalWaiterDidRegister?()
                 }
@@ -1274,11 +1283,9 @@ package actor EventsSession {
     }
 
     private func terminalTransportIsCurrent(_ ready: TerminalTransportReady) -> Bool {
-        phase == .active
-            && !isWindingDown
-            && !transportSuspect
-            && activationGeneration == ready.activationGeneration
-            && transportGeneration == ready.transportGeneration
+        stateMachine.canUseTransport
+            && stateMachine.activationGeneration == ready.activationGeneration
+            && stateMachine.connectionGeneration == ready.transportGeneration
             && currentTransport != nil
     }
 

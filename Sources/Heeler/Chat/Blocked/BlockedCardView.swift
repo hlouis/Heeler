@@ -1,4 +1,7 @@
 import SwiftUI
+import HeelerCore
+import HeelerChatCore
+import HeelerDomain
 
 /// A Blocked Agent's dialog in the Composer's place (ADR 0024): the
 /// program's own choices as native buttons, answered with keys. Labels are
@@ -1008,9 +1011,15 @@ private struct BlockedDialogCard: View {
             if let terminalNotes {
                 BlockedCardText(String(localized: "Notes from the terminal: \(terminalNotes)"))
             } else {
-                BlockedTextField(placeholder: String(localized: "Add notes"), text: $text, isFocused: $isTextFocused)
+                BlockedTextField(placeholder: notePlaceholder, text: $text, isFocused: $isTextFocused)
+                if let chat {
+                    Text("To answer in your own words, tap \(chat.label).")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            BlockedPrimaryButton(title: selectionTitle) {
+            BlockedPrimaryButton(title: previewAnswerTitle) {
                 guard let chosenAnswer else { return }
                 perform(
                     hasText && terminalNotes == nil
@@ -1018,6 +1027,17 @@ private struct BlockedDialogCard: View {
             }
             .disabled(chosenAnswer == nil)
         }
+    }
+
+    private var notePlaceholder: String {
+        guard let option = chosenAnswer.flatMap(dialog.option) else { return String(localized: "Add notes") }
+        return String(localized: "Note on \(asked(option)?.label ?? option.label)")
+    }
+
+    private var previewAnswerTitle: String {
+        guard terminalNotes != nil || hasText else { return selectionTitle }
+        return dialog.subject.questionHeaders.count > 1
+            ? String(localized: "Next with Note") : String(localized: "Submit with Note")
     }
 
     /// Claude's Tab on `Yes` or `No`: the answer with a note. While the

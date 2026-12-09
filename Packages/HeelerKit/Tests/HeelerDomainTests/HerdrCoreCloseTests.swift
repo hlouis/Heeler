@@ -11,6 +11,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 /// Close on a core Host, through `ConsoleStore` and a scripted core: each
 /// affected Terminal gets one `terminal.kill`, sent as a mutation and never again
@@ -79,7 +80,7 @@ struct HerdrCoreCloseTests {
             subscribeResults: [
                 .object(["seq": .number(1), "terminals": .array(terminals), "channel": .number(1)])
             ])
-        let defaults = UserDefaults(suiteName: "core-close-\(UUID().uuidString)") ?? .standard
+        let defaults = InMemoryUserDefaults()
         let store = ConsoleStore(
             pins: PinnedAgentsStore(defaults: defaults),
             makeSession: { _, subscriptions in

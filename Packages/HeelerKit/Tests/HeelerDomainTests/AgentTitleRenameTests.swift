@@ -9,6 +9,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 @MainActor
 @Suite("Native Agent title rename", .serialized)
@@ -252,9 +253,7 @@ struct AgentTitleRenameTests {
     }
 
     @Test func deferredSaveConfirmationsAndSuppressNextTime() async throws {
-        let suiteName = "AgentTitleRenameTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = InMemoryUserDefaults()
 
         let hostID = UUID()
         let pendingStore = PendingAgentTitleRenameStore(defaults: defaults)
@@ -314,9 +313,7 @@ struct AgentTitleRenameTests {
     }
 
     @Test func consoleStoreQueuesRenameWhileWorkingAndFlushesWhenIdleOrDropsOnSessionChange() async throws {
-        let suiteName = "AgentTitleRenameTests.Console.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = InMemoryUserDefaults()
 
         let host = Host(address: "tui.example", username: "dev", serverKind: .herdrTUI)
         let files = VirtualHostFiles(home: "/home/dev")

@@ -171,6 +171,8 @@ targets:
           LD_EXPORT_SYMBOLS: NO
     dependencies:
       - package: HeelerKit
+        product: HeelerExtensionCore
+      - package: HeelerKit
         product: HeelerCore
       - package: HeelerKit
         product: HeelerChatCore
@@ -360,6 +362,8 @@ targets:
     dependencies:
       - target: Heeler
       - package: HeelerKit
+        product: HeelerExtensionCore
+      - package: HeelerKit
         product: HeelerCore
       - package: HeelerKit
         product: HeelerChatCore
@@ -379,6 +383,7 @@ targets:
     sources:
       - Tests/HeelerLiveTests
       - Packages/HeelerKit/Tests/HeelerTransportTestSupport/RealSSHFixture.swift
+      - Packages/HeelerKit/Tests/HeelerCoreTestSupport/InMemoryUserDefaults.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
@@ -387,6 +392,8 @@ targets:
         ENABLE_TESTABILITY: NO
     dependencies:
       - target: Heeler
+      - package: HeelerKit
+        product: HeelerExtensionCore
       - package: HeelerKit
         product: HeelerCore
       - package: HeelerKit

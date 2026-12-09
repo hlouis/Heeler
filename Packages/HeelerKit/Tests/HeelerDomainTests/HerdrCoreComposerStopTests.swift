@@ -9,6 +9,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 /// The terminal Composer's Stop on a core Host, through `ConsoleStore` and a
 /// scripted core under a manual clock (ADR 0035): one `terminal.interrupt`, which
@@ -69,7 +70,7 @@ struct HerdrCoreComposerStopTests {
             subscribeResults: [
                 .object(["seq": .number(1), "terminals": .array([terminal]), "channel": .number(1)])
             ])
-        let defaults = UserDefaults(suiteName: "core-stop-\(UUID().uuidString)") ?? .standard
+        let defaults = InMemoryUserDefaults()
         let clock = ManualClock()
         let store = ConsoleStore(
             pins: PinnedAgentsStore(defaults: defaults),
@@ -494,7 +495,7 @@ struct HerdrCoreComposerStopLinkTests {
 
     private func started() async throws -> (ConsoleStore, ScriptedCoreHost, ManualClock, AgentComposerInterrupt) {
         let scripted = ScriptedCoreHost(channel: .core(.init(id: "c1", terminals: [Self.agent])))
-        let defaults = UserDefaults(suiteName: "core-stop-link-\(UUID().uuidString)") ?? .standard
+        let defaults = InMemoryUserDefaults()
         let clock = ManualClock()
         let store = ConsoleStore(
             pins: PinnedAgentsStore(defaults: defaults),

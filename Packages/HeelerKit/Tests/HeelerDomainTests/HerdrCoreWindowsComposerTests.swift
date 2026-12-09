@@ -9,6 +9,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 /// The Composer's Send and Stop on a native Windows core Host (ADR 0035), from the
 /// Composer down: the real Console, Attach store, Host session and link, with the
@@ -121,7 +122,7 @@ struct HerdrCoreWindowsComposerTests {
                 },
                 coreStopClock: sleeping,
                 coreHostMemory: HerdrCoreHostMemory(
-                    defaults: UserDefaults(suiteName: "core-windows-composer-\(UUID().uuidString)") ?? .standard),
+                    defaults: InMemoryUserDefaults()),
                 coreSendClock: sleeping)
             self.console = console
             let host = host

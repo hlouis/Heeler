@@ -10,6 +10,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 @MainActor
 @Suite("Host onboarding store")
@@ -704,9 +705,7 @@ struct HostOnboardingStoreTests {
 
     @Test func selectingADiscoveredSessionUpdatesTheCatalogHost() throws {
         let host = Host.fixture()
-        let suiteName = "HostOnboardingStoreTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = InMemoryUserDefaults()
         let catalog = HostStore(defaults: defaults, secrets: InMemorySecretStore())
         try catalog.add(host)
         let (store, _) = try makeStore(host: host)

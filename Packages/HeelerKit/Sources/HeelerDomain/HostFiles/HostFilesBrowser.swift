@@ -1,5 +1,7 @@
 import Foundation
 import Observation
+import HeelerCore
+import HeelerChatCore
 
 /// One name in a listed Host folder, as Files shows it.
 package struct HostFileEntry: Identifiable, Hashable, Sendable {
@@ -130,7 +132,7 @@ package final class HostFolder {
     }
 
     /// Check Again, on a Host whose SSH server refused SFTP: this read asks
-    /// the Host, which costs its connection if it refuses once more (#596).
+    /// the Host (#596).
     package func checkAgain() {
         files.retrySFTP()
         reload()

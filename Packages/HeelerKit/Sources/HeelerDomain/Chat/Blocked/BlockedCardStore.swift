@@ -1,5 +1,7 @@
 import Foundation
 import Observation
+import HeelerCore
+import HeelerChatCore
 
 /// Chat's answer to herdr's Blocked (ADR 0024): the dialog on the Agent's
 /// screen as a native card, answered with keys.
@@ -120,8 +122,8 @@ package final class BlockedCardStore {
     package func keepTypedAnswer(_ text: String, field: Int, on card: BlockedCard) {
         unsentAnswers?.keepAnswer(text, to: card.dialog.fingerprint.value, field: field)
     }
-    package private(set) var droidStartupGuidance: String?
     package private(set) var droidStartupStep: String?
+    package private(set) var droidHooksDisabled = false
     package private(set) var progress: Progress = .ready
     /// Why the last action sent nothing or stopped part way.
     package private(set) var notice: String?
@@ -410,7 +412,7 @@ package final class BlockedCardStore {
         consecutiveCleanIdleReads = 0
         let readUnknown = readsUnknownTrust
         self.awaitingSession = awaitingSession
-        if !awaitingSession { droidStartupGuidance = nil; droidStartupStep = nil }
+        if !awaitingSession { droidStartupStep = nil; droidHooksDisabled = false }
         if !readsScreen, progress != .acting { clear(recoveringUnsentAnswers: activity != .unknown) }
         noteUnknownTrust(wasRead: readUnknown)
         updateWatching()
@@ -541,6 +543,7 @@ package final class BlockedCardStore {
         var answerKind: BlockedAnswerKind = .unknown
         let isConfirmed = await act(
             on: shown.dialog.fingerprint,
+            pasting: (shown.dialog.fingerprint.value, 0),
             onSent: { [self] in
                 switch action {
                 case .focus, .openNote, .expandQuestions: break
@@ -701,7 +704,8 @@ package final class BlockedCardStore {
             }
             guard
                 case .sent(let turned) = await send(
-                    plan.steps, to: page.fingerprint, stopReason: stopped, turnedReason: answered)
+                    plan.steps, to: page.fingerprint, stopReason: stopped, turnedReason: answered,
+                    pasting: (shown.dialog.fingerprint.value, index))
             else {
                 return
             }
@@ -960,6 +964,7 @@ package final class BlockedCardStore {
     @discardableResult
     private func act(
         on shown: DialogFingerprint,
+        pasting typedAnswer: (question: String, field: Int)? = nil,
         onSent: (@MainActor () async -> Void)? = nil,
         plan makePlan: (DialogObservation) throws(DialogPlanError) -> DialogActionPlan
     ) async -> Bool {
@@ -989,7 +994,7 @@ package final class BlockedCardStore {
             expectedStepText = fresh.result.dialog?.focus.inputText
         }
         waitingWhenSent = waitingCalls(answering: fresh.result.dialog)
-        guard case .sent = await send(plan.steps, to: shown) else { return false }
+        guard case .sent = await send(plan.steps, to: shown, pasting: typedAnswer) else { return false }
         await onSent?()
         return await confirm(plan, on: shown)
     }
@@ -1178,7 +1183,8 @@ package final class BlockedCardStore {
     ///   `stopReason`.
     private func send(
         _ steps: [DialogStep], to fingerprint: DialogFingerprint,
-        stopReason: String = BlockedCardStore.stoppedMessage, turnedReason: String? = nil
+        stopReason: String = BlockedCardStore.stoppedMessage, turnedReason: String? = nil,
+        pasting typedAnswer: (question: String, field: Int)? = nil
     ) async -> StepsOutcome {
         var checked: DialogObservation?
         for step in steps {
@@ -1189,6 +1195,7 @@ package final class BlockedCardStore {
                     checked = nil
                 case .paste(let text):
                     try await type(.paste(text), over: fingerprint)
+                    if let typedAnswer { unsentAnswers?.forgetAnswer(to: typedAnswer.question, field: typedAnswer.field) }
                     checked = nil
                 case .expect(let expectation):
                     let check = await poll(within: timing.expectationWindow) {
@@ -1516,31 +1523,16 @@ package final class BlockedCardStore {
 
     private func observe() async -> DialogObservation? {
         guard let screen = try? await io.readScreen() else {
-            if program == .devin, awaitingSession {
-                droidStartupGuidance = String(localized: "Chat could not read this terminal. Open it to check whether Devin has started.")
-            }
-            if program == .droid, awaitingSession {
-                droidStartupGuidance = String(localized: "Chat could not read this terminal. Reopen it to check whether Droid has started.")
-                droidStartupStep = nil
-            }
+            if program == .droid, awaitingSession { droidStartupStep = nil; droidHooksDisabled = false }
             return nil
         }
-        if program == .devin, awaitingSession {
-            droidStartupGuidance = DevinInputBox.guidance(screen) ?? String(localized: "Open this terminal to finish Devin startup. Chat needs the foreground client’s local session lock.")
-        }
         if program == .droid, awaitingSession {
-            let rows = screen.rows.map(\.trimmedText)
-            let hint = DroidInputBox.terminalGuidance(rows)
-            droidStartupStep = DroidInputBox.startupGuidance(rows)
-            droidStartupGuidance = hint ?? (DroidInputBox.read(screen).isSendable
-                ? (io.herdrReportsDroidSession
-                    ? String(localized: "Open this Agent’s terminal and check that Herdr’s Droid integration reports the running session.")
-                    : String(localized: "Droid is ready, but its session has not been reported. Check the Droid hook on this Host and resume the session."))
-                : String(localized: "Finish Droid startup in this terminal. Chat is waiting for its session."))
-        }
-        if program == .droid, awaitingSession, DroidInputBox.read(screen).isSendable,
-           let target = try? await io.droidTarget?(), target.userHooksDisabled {
-            droidStartupGuidance = String(localized: "Factory hooks are disabled in this account’s settings. Enable hooks and resume Droid in this terminal.")
+            droidStartupStep = DroidInputBox.startupGuidance(screen.rows.map(\.trimmedText))
+            if DroidInputBox.read(screen).isSendable, let target = try? await io.droidTarget?() {
+                droidHooksDisabled = target.userHooksDisabled
+            } else {
+                droidHooksDisabled = false
+            }
         }
         let observation = DialogObservation(
             screen: screen, program: program, activity: activity, resolvedToolUseIDs: resolvedToolUseIDs)
@@ -1564,7 +1556,6 @@ package final class BlockedCardStore {
                         reason: String(localized: "Open this Agent’s terminal to review the complete patch and answer.")))
                 }
             }
-            if [.devinWorkspaceTrust, .droidWorkspaceTrust].contains(dialog.kind) { droidStartupGuidance = nil }
         }
         guard readsIdleTrust || readsUnknownTrust || readsWorkingTrust else { return observation }
         switch observation.result.dialog?.kind {
@@ -1710,7 +1701,7 @@ package final class BlockedCardStore {
         let rows = dialog.rows.clamped(to: screen.rows.indices)
         var numbered: [Int: String] = [:]
         let focused = dialog.focus.focusedOrdinal.flatMap(dialog.option)
-        let focusTakesDigits = focused?.input == nil && focused?.role != .chat
+        let focusTakesDigits = focused?.input == nil && focused?.role != .chat && !dialog.subject.showsPreviews
         for option in dialog.options where focusTakesDigits && option.input == nil {
             if let number = option.number { numbered[number] = option.label }
         }

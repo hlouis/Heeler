@@ -9,6 +9,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 @MainActor
 @Suite("Host live activity coordinator")
@@ -44,8 +45,7 @@ struct HostLiveActivityCoordinatorTests {
     }
 
     private func withFixture(_ body: @MainActor (UserDefaults) async throws -> Void) async throws {
-        let (defaults, cleanup) = try makeDefaults()
-        defer { cleanup() }
+        let defaults = InMemoryUserDefaults()
         do {
             try await body(defaults)
         } catch {
@@ -87,12 +87,6 @@ struct HostLiveActivityCoordinatorTests {
 
     private func printTrace() {
         for entry in world.trace { print("[live-activity-test] \(entry)") }
-    }
-
-    private func makeDefaults() throws -> (UserDefaults, cleanup: () -> Void) {
-        let suiteName = "la-pref-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        return (defaults, { defaults.removePersistentDomain(forName: suiteName) })
     }
 
     private func makeCoordinator(
@@ -970,8 +964,7 @@ struct HostLiveActivityCoordinatorTests {
 
     @Test func pinToggleRebuildsOrderAndWritesPinnedPaneIDs() async throws {
         try await withFixture { defaults in
-            let (pinDefaults, pinCleanup) = try makeDefaults()
-            defer { pinCleanup() }
+            let pinDefaults = InMemoryUserDefaults()
             try await registerDevice()
             armWorld()
             let pins = PinnedAgentsStore(defaults: pinDefaults)
@@ -1010,8 +1003,7 @@ struct HostLiveActivityCoordinatorTests {
 
     @Test func pinningAnIneligibleAgentLeavesRowsAndUpdatesTheFile() async throws {
         try await withFixture { defaults in
-            let (pinDefaults, pinCleanup) = try makeDefaults()
-            defer { pinCleanup() }
+            let pinDefaults = InMemoryUserDefaults()
             try await registerDevice()
             armWorld()
             let pins = PinnedAgentsStore(defaults: pinDefaults)
@@ -1040,8 +1032,7 @@ struct HostLiveActivityCoordinatorTests {
 
     @Test func pinToggleWhileOfflineDoesNotWriteUntilTheNextTokenWrite() async throws {
         try await withFixture { defaults in
-            let (pinDefaults, pinCleanup) = try makeDefaults()
-            defer { pinCleanup() }
+            let pinDefaults = InMemoryUserDefaults()
             try await registerDevice()
             armWorld()
             let pins = PinnedAgentsStore(defaults: pinDefaults)
@@ -1314,8 +1305,7 @@ struct HostLiveActivityCoordinatorTests {
 
     @Test func hostsOnDifferentSessionsWriteOnlyTheirOwnLiveActivityFields() async throws {
         try await withFixture { defaults in
-            let (pinDefaults, pinCleanup) = try makeDefaults()
-            defer { pinCleanup() }
+            let pinDefaults = InMemoryUserDefaults()
             let workHost = Host(
                 name: "mbp work", address: "mbp.local", username: "z", sessionName: "work")
             let keys = NotificationKeyStore(secrets: secrets)

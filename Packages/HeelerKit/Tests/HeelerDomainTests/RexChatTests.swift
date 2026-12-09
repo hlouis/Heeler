@@ -10,6 +10,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 /// What a Rex Host's projection keeps and reads for process-bound Chat, as a
 /// tmux Host's does (ADRs 0034 and 0044): the Host's kernel, kept on this
@@ -445,7 +446,7 @@ struct RexChatTests {
             Data("{\"type\":\"user\"}\n".utf8), at: "/home/dev/.claude/projects/-home-dev-app/\(Self.first).jsonl")
         let connection = ScriptedRexHost(
             control: [.server(server)], files: files, processes: { try await table.read($0) })
-        let defaults = try #require(UserDefaults(suiteName: "rex-chat-picks-\(UUID().uuidString)"))
+        let defaults = InMemoryUserDefaults()
         let rig = rig(connection, memory: HerdrCoreHostMemory(defaults: defaults))
         defer { rig.projection.end() }
         try await waitForClaude(rig)

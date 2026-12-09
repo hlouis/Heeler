@@ -1,4 +1,6 @@
 import Foundation
+import HeelerCore
+import HeelerTransport
 
 /// A tmux Pane's Program Status as its `@heeler-status` option holds it
 /// (ADR 0046): OSC 7501's words joined by `:`, then the Pane's two counts. Only
@@ -26,6 +28,15 @@ package struct TmuxStatusReport: Equatable, Sendable {
         self.app = app
         self.kind = kind
         self.message = message
+    }
+}
+
+extension ChatProgram {
+    package var heelerWritesIdleAfterTmuxStop: Bool {
+        switch self {
+        case .claude: true
+        case .codex, .pi, .omp, .agy, .droid, .opencode, .grok, .devin, .amp: false
+        }
     }
 }
 

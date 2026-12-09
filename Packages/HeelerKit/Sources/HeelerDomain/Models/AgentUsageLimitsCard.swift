@@ -1,4 +1,5 @@
 import Foundation
+import HeelerCore
 
 package enum AgentUsageLimitsCard: Identifiable, Equatable {
     case limits(accountID: String?, program: String, account: String?, limits: AgentUsageReport.Program.UsageLimits)
@@ -26,6 +27,10 @@ package enum AgentUsageLimitsCard: Identifiable, Equatable {
 
     package var isOff: Bool {
         if case .limits(_, _, _, let limits) = self { limits.state == "disabled" } else { false }
+    }
+
+    package static func activeReadings(for report: AgentUsageReport) -> [Self] {
+        readings(for: report).filter { !$0.isOff }
     }
 
     package static func readings(for report: AgentUsageReport) -> [Self] {

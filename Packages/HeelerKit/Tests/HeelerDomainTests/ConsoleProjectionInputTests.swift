@@ -9,6 +9,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 /// A projection other than herdr-core supplies Composer Send, or declines it.
 /// `ConsoleStore` must take that answer instead of testing the projection's type.
@@ -244,7 +245,7 @@ private func makeRig(
         workspaceLabel: "Proj", repositoryCheckout: nil)
     projection.agentsByPane = [agent.agent.paneID: agent]
     let installed = InstalledProjection(projection)
-    let defaults = UserDefaults(suiteName: "projection-input-\(UUID().uuidString)") ?? .standard
+    let defaults = InMemoryUserDefaults()
     let store = ConsoleStore(
         pins: PinnedAgentsStore(defaults: defaults),
         makeProjection: { host in

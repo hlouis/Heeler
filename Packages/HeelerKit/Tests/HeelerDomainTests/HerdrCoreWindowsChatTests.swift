@@ -9,6 +9,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 /// Chat on a native Windows core Host, from the Console down: the real Console,
 /// session, link and Windows read's parser, with the core, the process table and SFTP
@@ -123,7 +124,7 @@ struct HerdrCoreWindowsChatTests {
                         keepalive: nil)
                 },
                 coreHostMemory: HerdrCoreHostMemory(
-                    defaults: UserDefaults(suiteName: "core-windows-chat-\(UUID().uuidString)") ?? .standard),
+                    defaults: InMemoryUserDefaults()),
                 coreSendClock: sleeping,
                 coreWindowsChatPrograms: offered ?? HostCapabilities.confirmedWindowsCoreChatPrograms,
                 chatTiming: timing)
@@ -645,7 +646,7 @@ struct HerdrCoreWindowsChatTests {
                     keepalive: nil)
             },
             coreHostMemory: HerdrCoreHostMemory(
-                defaults: UserDefaults(suiteName: "core-windows-platform-\(UUID().uuidString)") ?? .standard),
+                defaults: InMemoryUserDefaults()),
             herdrAppRename: false,
             coreWindowsChatPrograms: Self.candidates)
         console.setHosts([host])

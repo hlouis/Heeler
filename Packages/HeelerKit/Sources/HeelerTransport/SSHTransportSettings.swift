@@ -1,4 +1,5 @@
 import Foundation
+import HeelerCore
 
 /// How to reach one Host, authenticate against it, and find its herdr socket.
 package struct SSHTransportSettings: Sendable {
@@ -98,6 +99,8 @@ package struct SSHTransportSettings: Sendable {
     /// The catalog Host's answer about SFTP, which outlives this connection
     /// (#596). nil keeps a refusal to the one connection.
     package var sftpRefusal: HostSFTPRefusal? = nil
+    /// What earlier connections to this Host read from it, shared with them.
+    package var rememberedFacts: RememberedHostFacts? = nil
     /// Which herdr socket to reach on the Host.
     package var socket: HerdrSocketLocation
     /// Explicit server selection; no fallback from a refused legacy socket.

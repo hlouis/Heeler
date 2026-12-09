@@ -9,6 +9,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 /// After `/new` leaves a conversation for OpenCode's home screen, herdr
 /// keeps reporting it (ADR 0025). Its Chat watches for that screen, and
@@ -274,8 +275,8 @@ struct OpenCodeChatStoreTests {
                 == "OpenCode is on its home screen, so this conversation isn't open there. Open it in the terminal first.")
     }
 
-    /// No banner and no rows: the explanation takes the conversation's
-    /// place, whatever Chat keeps of it.
+    /// No rows: the explanation takes the conversation's place, whatever
+    /// Chat keeps of it.
     @Test func theStartScreenHidesTheConversation() async throws {
         let fixture = try Fixture()
         await fixture.store.step()
@@ -288,15 +289,10 @@ struct OpenCodeChatStoreTests {
                 ChatSurfacePresentation(
                     conversation: conversation, hasPendingEchoes: hasPendingEchoes, isHostConnected: true)
                     == .unavailable(.startScreen(.opencode)))
-            #expect(
-                ChatBannerLine.lines(
-                    hostStatus: .connected, conversation: conversation, hasPendingEchoes: hasPendingEchoes
-                ).isEmpty)
         }
         let reason = ChatUnavailableReason.startScreen(.opencode)
         #expect(reason.hidesConversation)
         #expect(reason.offersRetry)
-        #expect(!reason.isWaiting)
         #expect(reason.title == "Not in This Conversation")
         #expect(!ChatUnavailableReason.noSession(.opencode).hidesConversation)
     }

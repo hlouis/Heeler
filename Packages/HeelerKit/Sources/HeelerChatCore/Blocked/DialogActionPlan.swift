@@ -1,4 +1,5 @@
 import Foundation
+import HeelerCore
 
 /// What the user asked a card to do. The planner turns it into keys for the
 /// dialog as last read, or refuses with the reason.
@@ -249,7 +250,10 @@ package extension DialogExpectation {
             }
             return false
         case .notes(let text):
-            return focus.notesText.map(DialogRowScanner.comparable) == DialogRowScanner.comparable(text)
+            guard let shown = focus.notesText.map(DialogRowScanner.comparable) else { return false }
+            let expected = DialogRowScanner.comparable(text)
+            if shown == expected { return true }
+            return dialog.subject.showsPreviews && !shown.isEmpty && expected.hasSuffix(shown)
         case .notesClosed:
             return focus.notesText == nil
         case .noteOpen(let ordinal):

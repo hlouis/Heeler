@@ -1,4 +1,6 @@
 import SwiftUI
+import HeelerCore
+import HeelerDomain
 
 /// The default Agent detail surface. Ghostty renders the live Attach stream.
 /// Composer owns authored delivery by default; Direct Input (ADR 0016) is an
@@ -437,9 +439,17 @@ struct AgentDetailView: View {
             return
         }
         if retainedAgent == nil { attach?.leaveForTerminalHandoff() }
+        let previous = attach
         let entry = console.agentTerminals.acquire(
             agent: agent, console: console, ownerID: retentionOwnerID, sceneID: sceneID,
             holder: retentionHolder, corePin: session.corePin, isPresented: { isOnStage() })
+        // The grace period's teardown evicted the terminal this screen showed;
+        // the picture it kept stands in while the new one attaches (#446).
+        if activity.lastAbsenceMayHaveSuspended, let previous, previous !== entry.attach,
+            let frame = previous.takeLastFrame()
+        {
+            entry.attach.showLastFrame(frame)
+        }
         retainedAgent = entry
         isOwnViewer = false
         attach = entry.attach
@@ -547,7 +557,6 @@ struct AgentDetailView: View {
                             isOnStage: { isVisible() && showsChatSurface && !windowHasEnded },
                             onSwitch: onSwitch,
                             onClosed: onClosed,
-                            openTerminal: { openWorkspaceTerminal() },
                             showChanges: offersChanges ? { changes.open() } : nil,
                             showFiles: offersFiles ? { showFiles() } : nil,
                             workspaceDrawer: drawer,

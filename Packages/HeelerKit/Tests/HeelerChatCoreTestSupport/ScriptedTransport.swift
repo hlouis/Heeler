@@ -3,6 +3,7 @@ import Testing
 
 import HeelerCore
 import HeelerChatCore
+import HeelerExtensionCore
 #if canImport(HeelerCoreTestSupport)
 import HeelerCoreTestSupport
 #endif
@@ -87,6 +88,7 @@ package final actor ScriptedTransport: Transport {
     package private(set) var agentDiscoveryCount = 0
     private var availableKinds = SupportedAgentKind.allCases
     private var agentDiscoveryFailure: TransportError?
+    private var nextAgentDiscoveryGate: ScriptedTransportCallGate?
     /// Every `pane.close` received, in order; the close-pane flow (#13)
     /// asserts on the pane it targeted (and that the cancel path never
     /// appends here).
@@ -143,6 +145,8 @@ package final actor ScriptedTransport: Transport {
     private var agentPromptFailures: [any Error] = []
     private var nextAgentPromptGate: ScriptedTransportCallGate?
     private var missingPaneIDs: Set<String> = []
+    private var refusedSubscriptions: [EventSubscription] = []
+    private var nextSubscriptionFailure: TransportError?
     private var nextStreamID: UInt64 = 0
     private var liveStreamID: UInt64?
     private var eventContinuation: AsyncThrowingStream<HerdrEvent, any Error>.Continuation?
@@ -295,10 +299,12 @@ package final actor ScriptedTransport: Transport {
 
     package func setAvailableAgentKinds(
         _ kinds: [SupportedAgentKind],
-        failure: TransportError? = nil
+        failure: TransportError? = nil,
+        gate: ScriptedTransportCallGate? = nil
     ) {
         availableKinds = kinds
         agentDiscoveryFailure = failure
+        nextAgentDiscoveryGate = gate
     }
 
     /// Makes every subsequent `closePane` throw `failure`.
@@ -612,6 +618,19 @@ package final actor ScriptedTransport: Transport {
         missingPaneIDs = paneIDs
     }
 
+    /// Scripts entries the Host refuses for a reason other than a missing
+    /// pane, such as a kind its protocol does not know. An
+    /// `events.subscribe` that carries one fails whole with `invalid_request`.
+    package func setRefusedSubscriptions(_ subscriptions: [EventSubscription]) {
+        refusedSubscriptions = subscriptions
+    }
+
+    /// Fails the next `events.subscribe` at the link, without an answer from
+    /// the Host.
+    package func failNextSubscription(with failure: TransportError) {
+        nextSubscriptionFailure = failure
+    }
+
     // MARK: Transport
 
     package func ping() async throws -> ServerInfo {
@@ -637,8 +656,15 @@ package final actor ScriptedTransport: Transport {
 
     package func availableAgentKinds() async throws -> [SupportedAgentKind] {
         agentDiscoveryCount += 1
-        if let agentDiscoveryFailure { throw agentDiscoveryFailure }
-        return availableKinds
+        // The answer is the one scripted when the ask arrived, however long
+        // its gate holds it.
+        let kinds = availableKinds
+        let failure = agentDiscoveryFailure
+        let gate = nextAgentDiscoveryGate
+        nextAgentDiscoveryGate = nil
+        await gate?.waitUntilOpen()
+        if let failure { throw failure }
+        return kinds
     }
 
     package func sessionSnapshot() async throws -> SessionSnapshot {
@@ -806,8 +832,15 @@ package final actor ScriptedTransport: Transport {
         let gate = nextSubscriptionGate
         nextSubscriptionGate = nil
         await gate?.waitUntilOpen()
+        if let failure = nextSubscriptionFailure {
+            nextSubscriptionFailure = nil
+            throw failure
+        }
         if let missing = subscriptions.firstMissingPane(in: missingPaneIDs) {
             throw HerdrAPIError(code: "pane_not_found", message: "pane \(missing) not found")
+        }
+        if subscriptions.contains(where: refusedSubscriptions.contains) {
+            throw HerdrAPIError(code: "invalid_request", message: "unknown subscription")
         }
         nextStreamID += 1
         let streamID = nextStreamID

@@ -9,6 +9,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 /// Desktop spaces and tabs in the Console, through `ConsoleStore` over the
 /// scripted core transport. Placement follows `doc` and `labels` events without
@@ -592,13 +593,13 @@ struct HerdrCoreConsolePlacementTests {
             ], services: services)
         let store = makeStore(transport)
         defer { store.setHosts([]) }
+        store.setHosts([host])
         let held = ScriptedTransportCallGate()
         let changes = Task { [gate = store.gitExecGate(for: host.id)] in
             try await gate.run { await held.waitUntilOpen() }
         }
         await held.waitForEntry()
 
-        store.setHosts([host])
         await store.resume()
         try await waitUntil("the row") { !store.terminals.isEmpty }
         // Only lets an ask that skipped the gate show up; passing never waits on it.

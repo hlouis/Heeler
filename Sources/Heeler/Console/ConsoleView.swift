@@ -2,6 +2,9 @@ import GameController
 import Observation
 import SwiftUI
 import UIKit
+import HeelerExtensionCore
+import HeelerCore
+import HeelerDomain
 
 struct ConsoleDependencies {
     let hosts: HostStore
@@ -43,6 +46,7 @@ final class ConsoleViewState {
     var usageListMenuTitleFrame: CGRect? = nil
     var isShowingHostsSheet = false
     var isShowingSettingsSheet = false
+    var isTryingDemo = false
     var pendingSettingsHost: (id: Host.ID, opensHostHelper: Bool)? = nil
     var isShowingListMenu = false
     var listMenuTitleFrame: CGRect? = nil
@@ -94,6 +98,7 @@ final class ConsoleViewState {
     @ObservationIgnored let detailCrossfade = DetailCrossfade()
     @ObservationIgnored let agentSwitcherScroll = TerminalAgentSwitcherScroll()
     @ObservationIgnored let tabBarRequest = ConsoleTabBarBridge.Request()
+    @ObservationIgnored let detailDeparture = ConsoleDetailDepartureProbe.Request()
     @ObservationIgnored let compactPop = CompactPop()
     @ObservationIgnored let passTracker = ConsolePassTracker()
 
@@ -411,6 +416,7 @@ struct ConsoleView: View {
     var detailCrossfade: DetailCrossfade { ui.detailCrossfade }
     var agentSwitcherScroll: TerminalAgentSwitcherScroll { ui.agentSwitcherScroll }
     var tabBarRequest: ConsoleTabBarBridge.Request { ui.tabBarRequest }
+    var detailDeparture: ConsoleDetailDepartureProbe.Request { ui.detailDeparture }
     var compactPop: CompactPop { ui.compactPop }
     var passTracker: ConsolePassTracker { ui.passTracker }
 
@@ -517,6 +523,19 @@ struct ConsoleView: View {
             .environment(\.consoleCommandRegistry, commandRegistry)
             .environment(\.whatsNewResume, whatsNewResume)
             .modifier(ConsoleCommandTargetHost(makeTarget: { commandTarget }))
+            .fullScreenCover(isPresented: Bindable(ui).isTryingDemo) {
+                DemoScreenshotRootView(
+                    onAddYourHost: {
+                        ui.isTryingDemo = false
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(350))
+                            presentHosts(action: .scanToPair)
+                        }
+                    },
+                    onExitDemo: {
+                        ui.isTryingDemo = false
+                    })
+            }
     }
 
     var hostUpdatesBadge: Text? {
@@ -874,13 +893,33 @@ struct ConsoleView: View {
                 return .detail
             },
             set: { column in
-                compactPop.leaving =
-                    if column == .sidebar, horizontalSizeClass == .compact, let shown = pickedDetail {
-                        CompactPop.Leaving(tab: tab, detail: shown)
-                    } else {
-                        nil
-                    }
+                if column == .sidebar, horizontalSizeClass == .compact, let shown = pickedDetail {
+                    let existing = compactPop.leaving
+                    let closingAgent = existing?.tab == tab && existing?.detail == shown
+                        ? existing?.closingAgent : nil
+                    compactPop.leaving = CompactPop.Leaving(
+                        tab: tab, detail: shown, closingAgent: closingAgent)
+                } else {
+                    compactPop.leaving = nil
+                }
             })
+    }
+
+    func leaveDetail(in tab: ConsoleTab, closingAgent: ConsoleAgent? = nil) {
+        guard horizontalSizeClass == .compact, let shown = pickedDetail else {
+            clearSelection()
+            return
+        }
+        compactPop.leaving = CompactPop.Leaving(
+            tab: tab, detail: shown, closingAgent: closingAgent)
+        let popped = detailDeparture.popToList(in: tab, animated: !reduceMotion) {
+            detailColumnDidDisappear(in: tab)
+        }
+        if popped {
+            tabBarRequest.detailWillLeave()
+        } else {
+            clearSelection()
+        }
     }
 
     func detailWillLeaveForList(in tab: ConsoleTab) {
@@ -961,7 +1000,7 @@ struct ConsoleView: View {
             },
             settings: { showSettings() },
             hosts: { presentHosts() },
-            closeAgent: { clearSelection() },
+            closeAgent: { leaveDetail(in: currentTab) },
             resumeConversation: { isResumingConversation = true })
     }
 

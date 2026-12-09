@@ -4,6 +4,7 @@ import UserNotifications
 
 @testable import HeelerCore
 import HeelerCoreTestSupport
+import HeelerExtensionCore
 
 /// The service extension's whole job as a pure function: pick the right
 /// Notification Key by the envelope's kid, decrypt, and rewrite the alert to
@@ -345,9 +346,7 @@ struct AgentNotificationDetailTests {
     }
 
     @Test func preferenceIsOffByDefaultAndPerHost() throws {
-        let suite = "heeler.tests.detailed-alerts.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = InMemoryUserDefaults()
         let preferences = AgentNotificationDetailPreferences(defaults: defaults)
         let host = UUID()
         let other = UUID()

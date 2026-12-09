@@ -1,5 +1,9 @@
 import SwiftUI
 import UIKit
+import HeelerExtensionCore
+import HeelerCore
+import HeelerChatCore
+import HeelerDomain
 
 extension AgentComposerKeyboardPresentation {
     @MainActor static var toolsDockReleasesFocus: Bool {
@@ -869,7 +873,7 @@ struct AgentComposerView: View {
                     isStopping: store.stop.isStopping,
                     accessibilityHint: stopHint
                 ) {
-                    guard let interrupt else { return }
+                    guard let interrupt, store.acceptsDelivery else { return }
                     store.stop.stop(waiting: interrupt.wait, using: interrupt.perform)
                 }
             }
@@ -884,7 +888,7 @@ struct AgentComposerView: View {
         AgentComposerPrimaryControl(
             status: status, draft: store.draft,
             hasAttachments: !store.imageAttachments.isEmpty,
-            canStop: store.isConnectionAvailable && interrupt != nil && !store.stop.isHeldAfterSend
+            canStop: store.acceptsDelivery && interrupt != nil && !store.stop.isHeldAfterSend
                 && !store.isWorkingInBackgroundOnly,
             alsoWhileBlocked: store.offersStopWhileBlocked)
     }

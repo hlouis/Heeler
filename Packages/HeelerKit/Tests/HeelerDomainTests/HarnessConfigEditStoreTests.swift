@@ -9,6 +9,7 @@ import HeelerCoreTestSupport
 import HeelerChatCoreTestSupport
 import HeelerTransportTestSupport
 import HeelerDomainTestSupport
+import HeelerExtensionCore
 
 /// The Grok Build offer through the Console: which Agents have it, and the walk from
 /// the file read to the user's word and the undo, on a scripted core Host.
@@ -632,9 +633,7 @@ import HeelerDomainTestSupport
     // MARK: Staying with the Host
 
     @Test func appliedEditsAreRememberedAndGoWithTheHost() throws {
-        let suite = "HarnessConfigEditStoreTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = InMemoryUserDefaults()
         let hostID = Host.ID()
         let edit = HarnessConfigAppliedEdit(
             id: UUID(), editID: GrokBuildProgramStatusEdit.id, harness: "Grok Build", path: Self.config,
