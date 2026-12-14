@@ -1,5 +1,5 @@
 {
-  "version": "0.5.25",
+  "version": "0.5.26",
   "files": [
     {
       "path": "core/agent-rule.js",
@@ -327,7 +327,7 @@
     },
     {
       "path": "usage/recorder.js",
-      "sha256": "962c4896800b37de8579f2cc9eca2946b3cf61b8d37de565eb88a40a23cbeae9"
+      "sha256": "dec4c1b4980b87da64ac36e1a6e61e921c7c6db86ca7e7471cdd5d0a777c52dc"
     },
     {
       "path": "usage/tmux-environment.js",
@@ -335,7 +335,7 @@
     },
     {
       "path": "version.json",
-      "sha256": "49544badec4a673412527f525f89f425ed10a2d51d1d030942c1a191380049c8"
+      "sha256": "40c42dee15e4934639a10addf6828848b455bdfef6b0ba09e6e208123d3160c9"
     }
   ]
 }
