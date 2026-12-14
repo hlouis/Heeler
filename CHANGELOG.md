@@ -49,6 +49,7 @@ Entries reference the pull request that made the change.
 
 ### Fixed
 
+- Read Claude Code, Codex and Antigravity CLI **Usage Limits** on a Herdr Core Host whose core launchd started, such as one `hc` started on a Mac. Such a core has launchd's bare `PATH`, so Usage Limits said the program was not installed while its Agents ran. The Host Helper now takes `PATH` from a running Agent whose `PATH` finds more of the programs, and keeps every other variable from the core. Needs Host Helper 0.5.26.
 - Keep the Agent strip under the Composer still when you open an Agent that was **Done**. Opening it marks it seen, which moves its chip to a new place in the strip, and the strip slid every chip past while it scrolled there; it now shows the chip at its new place at once. A reorder that keeps the open Agent's chip in view still slides. (PR #1228)
 - Keep scrolling the **Agents** list smooth on fresh launch and while Hosts connect, load, or reconnect. Host status, update badge, background Chat prefetch, Changes read, and search drawer updates now wait until active scrolling stops, Agent rows use a flatter view hierarchy, and the Host loading indicator animates on Core Animation instead of redrawing on the main thread.
 - Keep the **Agents** list from snapping back to the top and dropping frames while you scroll. Background title loading and row updates now wait until scrolling stops, and rows cache their icons, layout, and saved-chat lookups to avoid main-thread stalls.

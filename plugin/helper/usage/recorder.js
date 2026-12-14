@@ -1,7 +1,9 @@
 // What the Helper keeps for Usage reads. A user service does not start with the
 // core's environment, so it reads the named variables from the core process at
-// the pid `server.status` reported, on every connection (ADR 0033). It never logs
-// a value.
+// the pid `server.status` reported, on every connection (ADR 0033). A core that
+// launchd started has launchd's bare PATH while its Terminals' login shells find
+// the programs, so the record takes PATH from a running Agent whose PATH finds
+// more of them. It never logs a value.
 
 import { homedir, userInfo } from "node:os";
 
@@ -18,12 +20,33 @@ const READ_TIME_LIMIT_MS = 3000;
 // What can put an Agent in a Terminal the inventory already holds.
 const AGENT_EVENTS = new Set(["created", "restarted", "foreground", "status"]);
 
+const PROGRAMS_ON_PATH = [
+  (environment) => executableOnPath("claude", environment.PATH),
+  (environment) => executableOnPath("codex", environment.PATH),
+  (environment) => executableOnPath("agy", agySearchPath(environment)),
+];
+
+/** How many of Claude Code, Codex and Antigravity CLI `environment` finds. */
+function programsFound(environment) {
+  return PROGRAMS_ON_PATH.filter((find) => find(environment) !== null).length;
+}
+
 /** A listener for `followCoreSession`, recording under the Helper's `directory`. */
 export function usageListener({ directory, log = () => {} }) {
   const currentPid = new Map();
+  // Per session: the core's environment as recorded, how many programs its PATH
+  // finds, and the Agent pids already read.
+  const records = new Map();
   const say = (session, line) => log(`core session ${JSON.stringify(session)}: ${line}`);
 
-  const recordRuntime = async (session, pid) => {
+  const write = (session, environment) => writeUsageRuntime(environment, {
+    configDir: sessionRuntimeDirectory(directory, session),
+    stateDir: helperStateDirectory(directory),
+    node: process.execPath,
+    herdr: null,
+  });
+
+  const recordCore = async (session, pid) => {
     const environment = await readProcessEnvironment(pid, ENVIRONMENT_NAMES, Date.now() + READ_TIME_LIMIT_MS);
     // A newer connection's read decides.
     if (currentPid.get(session) !== pid) return;
@@ -31,13 +54,39 @@ export function usageListener({ directory, log = () => {} }) {
       say(session, `cannot read the environment of core pid ${pid}, so Usage keeps its last record`);
       return;
     }
-    writeUsageRuntime(environment, {
-      configDir: sessionRuntimeDirectory(directory, session),
-      stateDir: helperStateDirectory(directory),
-      node: process.execPath,
-      herdr: null,
-    });
+    write(session, environment);
+    records.set(session, { pid, environment, found: programsFound(environment), read: new Set() });
     say(session, `recorded the Usage environment of core pid ${pid}`);
+  };
+
+  // Only PATH comes from an Agent: one started with a Launch Preset Account
+  // carries that Account's directory, which is not the Host's default.
+  const recordAgentPaths = async (session, pids) => {
+    for (const pid of pids) {
+      const record = records.get(session);
+      if (record === undefined || record.found === PROGRAMS_ON_PATH.length) return;
+      if (record.read.has(pid)) continue;
+      record.read.add(pid);
+      const agent = await readProcessEnvironment(pid, ["PATH"], Date.now() + READ_TIME_LIMIT_MS);
+      if (records.get(session) !== record) return;
+      if (typeof agent?.PATH !== "string") continue;
+      const environment = { ...record.environment, PATH: agent.PATH };
+      const found = programsFound(environment);
+      if (found <= record.found) continue;
+      write(session, environment);
+      Object.assign(record, { environment, found });
+      say(session, `recorded the PATH of Agent pid ${pid}, which finds more programs than core pid ${record.pid}'s`);
+    }
+  };
+
+  // One at a time, so the core's record is in place before an Agent's PATH joins it.
+  let recording = Promise.resolve();
+  const scheduleAgentPaths = (session, terminals) => {
+    const pids = terminals.map((terminal) => accountAgentOf(terminal)?.pid).filter((pid) => pid !== undefined);
+    if (pids.length === 0) return;
+    recording = recording
+      .then(() => recordAgentPaths(session, pids))
+      .catch(() => say(session, "could not save an Agent's PATH for Usage"));
   };
 
   // One at a time, since each note rewrites the file the last one wrote.
@@ -64,14 +113,21 @@ export function usageListener({ directory, log = () => {} }) {
   return {
     connected({ session, pid, inventory }) {
       currentPid.set(session, pid);
-      recordRuntime(session, pid).catch(() => say(session, `could not save the Usage environment of core pid ${pid}`));
+      records.delete(session);
+      recording = recording
+        .then(() => recordCore(session, pid))
+        .catch(() => say(session, `could not save the Usage environment of core pid ${pid}`));
+      scheduleAgentPaths(session, [...inventory.values()]);
       noteAgents(session, inventory);
     },
     inventoryReplaced({ session, inventory }) {
+      scheduleAgentPaths(session, [...inventory.values()]);
       noteAgents(session, inventory);
     },
     event({ session, event, inventory }) {
-      if (AGENT_EVENTS.has(event.type)) noteAgent(session, event.terminal, inventory.get(event.terminal));
+      if (!AGENT_EVENTS.has(event.type)) return;
+      scheduleAgentPaths(session, [inventory.get(event.terminal)]);
+      noteAgent(session, event.terminal, inventory.get(event.terminal));
     },
   };
 }
@@ -184,11 +240,6 @@ export function rexUsageListener({ directory, log = () => {} }) {
     return true;
   };
 
-  const findsAProgram = (environment) =>
-    executableOnPath("claude", environment.PATH) !== null
-    || executableOnPath("codex", environment.PATH) !== null
-    || executableOnPath("agy", agySearchPath(environment)) !== null;
-
   const recordRuntime = async (instanceId, serverPid, inventory) => {
     const agentPids = [];
     const otherPids = [];
@@ -205,7 +256,7 @@ export function rexUsageListener({ directory, log = () => {} }) {
       const environment = await readProcessEnvironment(pid, ENVIRONMENT_NAMES, Date.now() + READ_TIME_LIMIT_MS);
       if (currentInstance !== instanceId || recorded === "programs") return;
       if (typeof environment?.HOME !== "string" || environment.HOME === "") continue;
-      if (findsAProgram(environment)) {
+      if (programsFound(environment) > 0) {
         recordEnvironment(environment, `pid ${pid}`);
         recorded = "programs";
         return;

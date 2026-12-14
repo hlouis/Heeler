@@ -381,6 +381,90 @@ suite("Claude Code Account suggestions", () => {
   });
 });
 
+suite("the PATH of a core started by launchd", () => {
+  const live = (address, pid) => ({ address, state: "live", pid: 1, foreground: { argv: ["claude"], name: "claude", pid } });
+  const snapshot = (...terminals) => ({ channel: 1, seq: 1, terminals });
+  const BARE = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+  /** A directory holding stand-ins for `programs`. */
+  function binWith(name, programs) {
+    const bin = join(root, name);
+    mkdirSync(bin);
+    for (const program of programs) {
+      writeFileSync(join(bin, program), "#!/bin/sh\nexit 99\n");
+      chmodSync(join(bin, program), 0o755);
+    }
+    return bin;
+  }
+
+  test("comes from a running Agent when the core's finds no program, and nothing else does", async () => {
+    const bin = binWith("agent bin", ["claude"]);
+    const core = await coreProcess({ PATH: BARE, HOME: root, CLAUDE_CONFIG_DIR: join(root, "core claude") });
+    const agent = await coreProcess({ PATH: bin, HOME: root, CLAUDE_CONFIG_DIR: join(root, "account claude") });
+    await fakeCore("work", core.pid, { snapshot: snapshot(live("t1", agent.pid)) });
+
+    const logs = follow("work");
+    await waitFor(() => readRecordIfAny("work")?.claude === join(bin, "claude"), "the Agent's PATH", PATIENCE_MS);
+
+    const record = readRecord("work");
+    assert.equal(record.env.PATH, bin);
+    assert.equal(record.env.CLAUDE_CONFIG_DIR, join(root, "core claude"));
+    assert.ok(logs.some((line) => line.includes(`Agent pid ${agent.pid}`)), logs.join("\n"));
+  });
+
+  test("comes from an Agent only when it finds more programs than the one recorded", async () => {
+    const coreBin = binWith("core bin", ["claude", "codex"]);
+    const fewer = await coreProcess({ PATH: binWith("fewer bin", ["claude"]), HOME: root });
+    const moreBin = binWith("more bin", ["claude", "codex", "agy"]);
+    const more = await coreProcess({ PATH: moreBin, HOME: root });
+    const core = await coreProcess({ PATH: coreBin, HOME: root });
+    await fakeCore("work", core.pid, { snapshot: snapshot(live("t1", fewer.pid), live("t2", more.pid)) });
+
+    const logs = follow("work");
+    await waitFor(() => readRecordIfAny("work")?.agy === join(moreBin, "agy"), "the fuller PATH", PATIENCE_MS);
+
+    assert.equal(readRecord("work").env.PATH, moreBin);
+    assert.equal(logs.some((line) => line.includes(`Agent pid ${fewer.pid}`)), false, logs.join("\n"));
+  });
+
+  test("comes from an Agent started after the connection", async () => {
+    const bin = binWith("later bin", ["claude"]);
+    const core = await coreProcess({ PATH: BARE, HOME: root });
+    const agent = await coreProcess({ PATH: bin, HOME: root });
+    const fake = await fakeCore("work", core.pid, { snapshot: snapshot({ address: "t1", state: "live", pid: 1 }) });
+
+    follow("work");
+    await waitFor(() => existsSync(recordPath("work")), "the core's record", PATIENCE_MS);
+    assert.equal(readRecord("work").claude, null);
+
+    const line = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "event",
+      params: { seq: 9, terminal: "t1", type: "foreground", data: { argv: ["claude"], name: "claude", pid: agent.pid, cwd: root } },
+    });
+    fake.last.sendEvents(`${line}\n`);
+
+    await waitFor(() => readRecordIfAny("work")?.claude === join(bin, "claude"), "the Agent's PATH", PATIENCE_MS);
+  });
+
+  test("a reconnect starts again from the core's own PATH", async () => {
+    const bin = binWith("agent bin", ["claude"]);
+    const core = await coreProcess({ PATH: BARE, HOME: root });
+    const agent = await coreProcess({ PATH: bin, HOME: root });
+    const old = await fakeCore("work", core.pid, { snapshot: snapshot(live("t1", agent.pid)) });
+
+    follow("work");
+    await waitFor(() => readRecordIfAny("work")?.claude === join(bin, "claude"), "the Agent's PATH", PATIENCE_MS);
+
+    await old.stop();
+    const next = await coreProcess({ PATH: BARE, HOME: root, CODEX_HOME: "/next/codex" });
+    await fakeCore("work", next.pid, { snapshot: snapshot({ address: "t1", state: "live", pid: 1 }) });
+
+    await waitFor(() => readRecordIfAny("work")?.env.CODEX_HOME === "/next/codex", "the new core's record", PATIENCE_MS);
+    assert.equal(readRecord("work").claude, null);
+  });
+});
+
 suite("the Helper's Usage query", () => {
   /**
    * A Host as an install leaves it: a bare copy of the Helper, its real service
