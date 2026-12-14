@@ -482,6 +482,16 @@
         }
       }
     },
+    "%@ already connects through a Jump Host, so Heeler cannot add machines through it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已通过跳板机连接，因此 Heeler 无法通过它添加机器。"
+          }
+        }
+      }
+    },
     "%@ already has this conversation open. Go to that Agent instead." : {
       "localizations" : {
         "zh-Hans" : {
@@ -10192,6 +10202,16 @@
         }
       }
     },
+    "After saving this Host, open it to add these herdr saved machines through it as a Jump Host." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存此主机后，打开它即可将这些 herdr 已保存的机器通过它作为跳板机添加。"
+          }
+        }
+      }
+    },
     "Agent" : {
       "localizations" : {
         "ja" : {
@@ -12028,6 +12048,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此主機上已開啟另一個終端機。"
+          }
+        }
+      }
+    },
+    "Answer" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回答"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回答"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回答"
           }
         }
       }
@@ -15301,6 +15343,29 @@
         }
       }
     },
+    "CPU %@" : {
+      "comment" : "VoiceOver, Hosts list: a Host's CPU usage, as a percentage such as 42%",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU %@"
+          }
+        }
+      }
+    },
     "Cache read" : {
       "comment" : "Token type",
       "localizations" : {
@@ -17266,6 +17331,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請檢查此主機的工作階段。"
+          }
+        }
+      }
+    },
+    "Check your verification code or approval and try again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認コードまたは承認を確認してもう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查验证码或登录批准后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請檢查驗證碼或核准狀態後再試一次。"
+          }
+        }
+      }
+    },
+    "Check your verification code or approval for the Jump Host and try again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ジャンプホストの確認コードまたは承認を確認してもう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查跳板机的验证码或登录批准后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請檢查跳板主機的驗證碼或核准狀態後再試一次。"
           }
         }
       }
@@ -19444,6 +19553,29 @@
         }
       }
     },
+    "Cloud" : {
+      "comment" : "A Host icon choice in Edit Host: a cloud machine",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クラウド"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "云主机"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雲端主機"
+          }
+        }
+      }
+    },
     "Code stays monospaced, and the text size follows the system's from there. A finished turn's steps fold behind one line above its answer; a turn stays open while it runs or while its background work does." : {
       "localizations" : {
         "ja" : {
@@ -21191,6 +21323,29 @@
         }
       }
     },
+    "Container" : {
+      "comment" : "A Host icon choice in Edit Host: a container",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コンテナ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "容器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "容器"
+          }
+        }
+      }
+    },
     "Context compacted" : {
       "localizations" : {
         "ja" : {
@@ -22281,6 +22436,16 @@
         }
       }
     },
+    "Could Not Add Machine" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法添加机器"
+          }
+        }
+      }
+    },
     "Could Not Close" : {
       "localizations" : {
         "ja" : {
@@ -22543,6 +22708,16 @@
         }
       }
     },
+    "Could not determine this machine's address from %@'s SSH config." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法从 %@ 的 SSH 配置中确定此机器的地址。"
+          }
+        }
+      }
+    },
     "Could not discover Herdr sessions. You can still enter a session name manually." : {
       "localizations" : {
         "ja" : {
@@ -22605,6 +22780,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法載入裝置金鑰。"
+          }
+        }
+      }
+    },
+    "Could not load credentials for %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法加载 %@ 的凭据。"
           }
         }
       }
@@ -22827,6 +23012,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法讀取 GitHub"
+          }
+        }
+      }
+    },
+    "Could not read SSH config for this machine on %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法在 %@ 上读取此机器的 SSH 配置。"
+          }
+        }
+      }
+    },
+    "Could not read SSH config on %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取 %@ 上的 SSH 配置。"
           }
         }
       }
@@ -23821,6 +24026,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法讀取對話。%@"
+          }
+        }
+      }
+    },
+    "Couldn't save the long prompt on the Host. Try again, or shorten it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長いプロンプトをホストに保存できませんでした。もう一度試すか、短くしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法将长提示词保存到主机。请重试或缩短。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法將長提示詞儲存到主機。請重試或縮短。"
           }
         }
       }
@@ -25518,6 +25745,29 @@
         }
       }
     },
+    "Desktop" : {
+      "comment" : "A Host icon choice in Edit Host: a desktop computer",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デスクトップ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "台式机"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "桌上型電腦"
+          }
+        }
+      }
+    },
     "Detached" : {
       "localizations" : {
         "zh-Hans" : {
@@ -26216,6 +26466,16 @@
         }
       }
     },
+    "Disabled" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已停用"
+          }
+        }
+      }
+    },
     "Discard" : {
       "localizations" : {
         "ja" : {
@@ -26319,6 +26579,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "中斷網路連線"
+          }
+        }
+      }
+    },
+    "Disk %@" : {
+      "comment" : "VoiceOver, Hosts list: a Host's disk usage, as a percentage such as 78%",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディスク %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁盘 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁碟 %@"
           }
         }
       }
@@ -26790,6 +27073,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "包含草稿"
+          }
+        }
+      }
+    },
+    "Drag Hosts to set their order across Heeler." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストをドラッグして Heeler 全体での並び順を設定します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖动主机以设置它们在 Heeler 中的顺序。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖動主機以設定它們在 Heeler 中的順序。"
           }
         }
       }
@@ -31232,6 +31537,28 @@
         }
       }
     },
+    "Forget Sign-In Answer" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サインインの回答を削除"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除登录回答"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "忘記登入回答"
+          }
+        }
+      }
+    },
     "Forget node ID %@?" : {
       "localizations" : {
         "ja" : {
@@ -34034,6 +34361,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Heeler 已回答第 %lld 題，但無法讀取第 %lld 題。請在此處或終端機中完成。"
+          }
+        }
+      }
+    },
+    "Heeler answers for you the next time this question is asked. An answer that doesn't sign you in is forgotten, and you can forget it on the Host's page." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次回この質問が表示されたときは Heeler が代わりに回答します。サインインできなかった回答は削除されます。ホストのページから削除することもできます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次遇到这个问题时，Heeler 会替你回答。没能登录的回答会被移除，你也可以在主机页面中移除它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次遇到這個問題時，Heeler 會替你回答。未能登入的回答會被忘記，你也可以在主機頁面中忘記它。"
           }
         }
       }
@@ -39777,6 +40126,96 @@
         }
       }
     },
+    "Host icon Board" : {
+      "comment" : "A Host icon choice in Edit Host: a single-board computer",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Board"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開発ボード"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开发板"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開發板"
+          }
+        }
+      }
+    },
+    "Host icon Home" : {
+      "comment" : "A Host icon choice in Edit Host: a machine at home",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Home"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自宅"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "家庭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "家庭"
+          }
+        }
+      }
+    },
+    "Host icon Server" : {
+      "comment" : "A Host icon choice in Edit Host: a rack server",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Server"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器"
+          }
+        }
+      }
+    },
     "Host is slow…" : {
       "localizations" : {
         "ja" : {
@@ -40336,6 +40775,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "IP 位址"
+          }
+        }
+      }
+    },
+    "Icon" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アイコン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图标"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "圖示"
           }
         }
       }
@@ -42665,6 +43126,28 @@
         }
       }
     },
+    "Jump Host %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ジャンプホスト %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板机 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板主機 %@"
+          }
+        }
+      }
+    },
     "Jump Host address (optional)" : {
       "localizations" : {
         "ja" : {
@@ -42753,6 +43236,28 @@
         }
       }
     },
+    "Jump Host sign-in cancelled" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ジャンプホストのサインインがキャンセルされました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消跳板机登录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消跳板主機登入"
+          }
+        }
+      }
+    },
     "Jump Host unavailable" : {
       "localizations" : {
         "ja" : {
@@ -42793,6 +43298,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "跳板主機使用者（留空＝與主機相同）"
+          }
+        }
+      }
+    },
+    "Jump Host verification failed" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ジャンプホストの確認に失敗しました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板机验证失败"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板主機驗證失敗"
+          }
+        }
+      }
+    },
+    "Jump Host verification timed out" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ジャンプホストの確認がタイムアウトしました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板机验证超时"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板主機驗證逾時"
           }
         }
       }
@@ -43378,6 +43927,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "語言"
+          }
+        }
+      }
+    },
+    "Laptop" : {
+      "comment" : "A Host icon choice in Edit Host: a laptop computer",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ノートパソコン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "笔记本电脑"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "筆記型電腦"
           }
         }
       }
@@ -45158,6 +45730,75 @@
         }
       }
     },
+    "Mac Pro" : {
+      "comment" : "A Host icon choice in Edit Host: the Apple product",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac Pro"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac Pro"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac Pro"
+          }
+        }
+      }
+    },
+    "Mac Studio" : {
+      "comment" : "A Host icon choice in Edit Host: the Apple product",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac Studio"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac Studio"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac Studio"
+          }
+        }
+      }
+    },
+    "Mac mini" : {
+      "comment" : "A Host icon choice in Edit Host: the Apple product",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac mini"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac mini"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac mini"
+          }
+        }
+      }
+    },
     "Machine" : {
       "localizations" : {
         "ja" : {
@@ -45242,6 +45883,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "機器"
+          }
+        }
+      }
+    },
+    "Machines saved in herdr on %@. Adding one creates a Host reached through %@ as a Jump Host using the same SSH certificate." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %1$@ 的 herdr 中保存的机器。添加后会创建一个通过 %2$@ 作为跳板机连接的主机，并使用相同 SSH 证书。"
+          }
+        }
+      }
+    },
+    "Machines saved in herdr on %@. Adding one creates a Host reached through %@ as a Jump Host using the same password." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %1$@ 的 herdr 中保存的机器。添加后会创建一个通过 %2$@ 作为跳板机连接的主机，并使用相同密码。"
+          }
+        }
+      }
+    },
+    "Machines saved in herdr on %@. Adding one creates a Host reached through %@ as a Jump Host." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %1$@ 的 herdr 中保存的机器。添加后会创建一个通过 %2$@ 作为跳板机连接的主机。"
           }
         }
       }
@@ -45505,6 +46176,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "成員"
+          }
+        }
+      }
+    },
+    "Memory %@" : {
+      "comment" : "VoiceOver, Hosts list: a Host's memory usage, as a percentage such as 61%",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモリ %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内存 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記憶體 %@"
           }
         }
       }
@@ -46461,6 +47155,29 @@
         }
       }
     },
+    "NAS" : {
+      "comment" : "A Host icon choice in Edit Host: network-attached storage",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NAS"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NAS"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NAS"
+          }
+        }
+      }
+    },
     "Name" : {
       "localizations" : {
         "ja" : {
@@ -46523,6 +47240,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在此主機的帳號設定中指定 %@ 的資料夾變數名稱，即可啟動其中一個帳號。"
+          }
+        }
+      }
+    },
+    "Name (A–Z)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前（A–Z）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名称（A–Z）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名稱（A–Z）"
+          }
+        }
+      }
+    },
+    "Name (Z–A)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前（Z–A）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名称（Z–A）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名稱（Z–A）"
           }
         }
       }
@@ -47660,6 +48421,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "将在 %@ 后重试"
+          }
+        }
+      }
+    },
+    "Next with Note" : {
+      "comment" : "Sends a question's chosen answer with its note and moves to the next question",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモ付きで次へ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附备注下一步"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步並附註"
           }
         }
       }
@@ -49590,6 +50374,16 @@
         }
       }
     },
+    "No password is saved for %@. Edit the Host and enter one." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未为 %@ 保存密码。请编辑该主机并输入密码。"
+          }
+        }
+      }
+    },
     "No password is saved for this Host. Edit the Host and enter one." : {
       "localizations" : {
         "ja" : {
@@ -50802,6 +51596,28 @@
         }
       }
     },
+    "Not counted in Token Usage: %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "トークン使用量に含まれていません: %@。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未计入 Token 用量：%@。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未計入 Token 用量：%@。"
+          }
+        }
+      }
+    },
     "Not delivered. It's no longer in the Agent's input box." : {
       "localizations" : {
         "ja" : {
@@ -51204,6 +52020,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 的备注"
+          }
+        }
+      }
+    },
+    "Note on %@" : {
+      "comment" : "Placeholder of the notes field on a Claude Code question with previews; %@ is the label of the answer the note goes with",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」へのメモ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”的备注"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」的備註"
           }
         }
       }
@@ -52001,6 +52840,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "離線，讀取於昨天"
+          }
+        }
+      }
+    },
+    "Oh My Pi" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oh My Pi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oh My Pi"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oh My Pi"
           }
         }
       }
@@ -54404,6 +55265,16 @@
         }
       }
     },
+    "OpenSSH (ssh) is not available on %@ to read its SSH config." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 上没有可用的 OpenSSH（ssh），无法读取其 SSH 配置。"
+          }
+        }
+      }
+    },
     "OpenSSH Certificate" : {
       "localizations" : {
         "ja" : {
@@ -56202,6 +57073,29 @@
         }
       }
     },
+    "PC" : {
+      "comment" : "A Host icon choice in Edit Host: a tower PC",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC"
+          }
+        }
+      }
+    },
     "Page %lld of %lld" : {
       "comment" : "What's New: which highlight is shown",
       "localizations" : {
@@ -57350,6 +58244,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在這裡拍攝的照片不會存入照片圖庫。"
+          }
+        }
+      }
+    },
+    "Pi" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pi"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pi"
           }
         }
       }
@@ -59201,6 +60117,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "提示"
+          }
+        }
+      }
+    },
+    "Prompt (optional)" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロンプト（省略可）"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提示词（可选）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提示詞（選填）"
           }
         }
       }
@@ -61546,6 +62484,28 @@
         }
       }
     },
+    "Remember Answer" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回答を記憶"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "记住回答"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記住回答"
+          }
+        }
+      }
+    },
     "Removal Unconfirmed" : {
       "localizations" : {
         "ja" : {
@@ -62647,6 +63607,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在更新憑證…"
+          }
+        }
+      }
+    },
+    "Reorder Hosts" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストを並べ替え"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新排列主机"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新排列主機"
           }
         }
       }
@@ -65991,6 +66973,26 @@
         }
       }
     },
+    "SSH on %@ reaches this machine through ProxyJump (%@). Heeler supports a single Jump Host." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 上的 SSH 通过 ProxyJump（%2$@）连接此机器。Heeler 仅支持单跳跳板机。"
+          }
+        }
+      }
+    },
+    "SSH on %@ uses a custom ProxyCommand for this machine, which Heeler cannot forward through a Jump Host." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 上的 SSH 为此机器配置了自定义 ProxyCommand，Heeler 无法通过跳板机转发。"
+          }
+        }
+      }
+    },
     "SSH unavailable" : {
       "localizations" : {
         "ja" : {
@@ -66206,6 +67208,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "收藏的資料夾"
+          }
+        }
+      }
+    },
+    "Saved Machines" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保存的机器"
           }
         }
       }
@@ -67563,6 +68575,28 @@
         }
       }
     },
+    "Sent to the Agent as its first prompt. Line breaks become spaces. A long prompt is saved as a file on the Host for the Agent to read." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最初のプロンプトとしてエージェントに送られます。改行はスペースになります。長いプロンプトはホスト上のファイルに保存され、エージェントが読み込みます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作为第一条提示词发送给 Agent。换行会变为空格。较长的提示词会存为主机上的文件，供 Agent 读取。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作為第一則提示詞傳送給 Agent。換行會變為空格。較長的提示詞會存成主機上的檔案，供 Agent 讀取。"
+          }
+        }
+      }
+    },
     "Sent to the background" : {
       "localizations" : {
         "ja" : {
@@ -68686,6 +69720,28 @@
         }
       }
     },
+    "Show Earlier Folders" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前のフォルダを表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示更早目录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示較早資料夾"
+          }
+        }
+      }
+    },
     "Show End" : {
       "localizations" : {
         "ja" : {
@@ -69639,6 +70695,28 @@
         }
       }
     },
+    "Shows conversations from the last %lld days, newest first." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "過去 %lld 日間の会話を新しい順に表示します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示最近 %lld 天内的对话，按最新优先排序。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示最近 %lld 天內的對話，依最新優先排序。"
+          }
+        }
+      }
+    },
     "Shows the Host's ports" : {
       "localizations" : {
         "ja" : {
@@ -69900,22 +70978,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顯示此主機的連線詳細資料。"
-          }
-        }
-      }
-    },
-    "Shows up to %lld conversations per program from the last %lld days, newest first." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Shows up to %1$lld conversations per program from the last %2$lld days, newest first."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "每个程序最多显示最近 %2$lld 天内的 %1$lld 段对话，按最新优先排序。"
           }
         }
       }
@@ -70288,6 +71350,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要登出 %@ 嗎？"
+          }
+        }
+      }
+    },
+    "Sign-In Answer" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サインインの回答"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录回答"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登入回答"
+          }
+        }
+      }
+    },
+    "Sign-in cancelled" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サインインがキャンセルされました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消登录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消登入"
           }
         }
       }
@@ -70950,6 +72056,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "排序方式"
+          }
+        }
+      }
+    },
+    "Sort Hosts" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストを並び替え"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主机排序"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主機排序"
           }
         }
       }
@@ -72997,6 +74125,29 @@
         }
       }
     },
+    "Submit with Note" : {
+      "comment" : "Sends a question's chosen answer with its note on the last page",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモ付きで送信"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附备注提交"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提交並附註"
+          }
+        }
+      }
+    },
     "Subscribe to #%@" : {
       "localizations" : {
         "ja" : {
@@ -73701,6 +74852,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "系統"
+          }
+        }
+      }
+    },
+    "System usage" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "システム使用状況"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统占用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系統使用量"
           }
         }
       }
@@ -78813,6 +79986,28 @@
         }
       }
     },
+    "The Host rejected the second verification step. Try again with a fresh code or approval." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストが2段階目の確認を拒否しました。新しいコードまたは承認でもう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主机拒绝了第二步验证。请使用新的验证码或重新批准后再试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主機拒絕了第二步驗證。請使用新的驗證碼或重新核准後再試一次。"
+          }
+        }
+      }
+    },
     "The Host rejected the username or password." : {
       "localizations" : {
         "zh-Hans" : {
@@ -79584,6 +80779,28 @@
         }
       }
     },
+    "The Jump Host rejected the second verification step. Try again with a fresh code or approval." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ジャンプホストが2段階目の確認を拒否しました。新しいコードまたは承認でもう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板机拒绝了第二步验证。请使用新的验证码或重新批准后再试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板主機拒絕了第二步驗證。請使用新的驗證碼或重新核准後再試一次。"
+          }
+        }
+      }
+    },
     "The Jump Host's key changed" : {
       "localizations" : {
         "ja" : {
@@ -79656,6 +80873,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "跳板机密钥未确认。请重试并确认指纹。"
+          }
+        }
+      }
+    },
+    "The Jump Host's second verification step timed out. Try again when you're ready to sign in." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ジャンプホストの2段階目の確認がタイムアウトしました。サインインの準備ができたらもう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板机的第二步验证已超时。准备好登录后再试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板主機的第二步驗證已逾時。準備好登入後再試一次。"
+          }
+        }
+      }
+    },
+    "The Jump Host's second verification step was cancelled. Try again when you're ready to sign in." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ジャンプホストの2段階目の確認がキャンセルされました。サインインの準備ができたらもう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板机的第二步验证已取消。准备好登录后再试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板主機的第二步驗證已取消。準備好登入後再試一次。"
           }
         }
       }
@@ -83086,6 +84347,28 @@
         }
       }
     },
+    "The prompt is too long. Shorten it, or attach it as a file after the Agent starts." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロンプトが長すぎます。短くするか、エージェントの起動後にファイルとして添付してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提示词过长。请缩短，或在 Agent 启动后作为文件附加。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提示詞過長。請縮短，或在 Agent 啟動後以檔案附加。"
+          }
+        }
+      }
+    },
     "The provider filtered the reply." : {
       "localizations" : {
         "ja" : {
@@ -83885,6 +85168,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法讀取已儲存的覆蓋網路，因此不知道此主機的網路。請更新 Heeler，然後再次執行檢查。"
+          }
+        }
+      }
+    },
+    "The second verification step timed out. Try again when you're ready to sign in." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2段階目の確認がタイムアウトしました。サインインの準備ができたらもう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第二步验证已超时。准备好登录后再试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第二步驗證已逾時。準備好登入後再試一次。"
+          }
+        }
+      }
+    },
+    "The second verification step was cancelled. Try again when you're ready to sign in." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2段階目の確認がキャンセルされました。サインインの準備ができたらもう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第二步验证已取消。准备好登录后再试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第二步驗證已取消。準備好登入後再試一次。"
           }
         }
       }
@@ -85985,6 +87312,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主機指令在原生 Windows 上無法使用"
+          }
+        }
+      }
+    },
+    "This Host connects through a Jump Host, so its herdr saved machines cannot be added through it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此主机通过跳板机连接，因此无法通过它添加其 herdr 已保存的机器。"
           }
         }
       }
@@ -88755,6 +90092,16 @@
         }
       }
     },
+    "This saved machine has an unsupported SSH target." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此已保存机器的 SSH 目标不受支持。"
+          }
+        }
+      }
+    },
     "This server is already on." : {
       "localizations" : {
         "zh-Hans" : {
@@ -89697,6 +91044,29 @@
         }
       }
     },
+    "To answer in your own words, tap %@." : {
+      "comment" : "Footnote under the notes field on a Claude Code question with previews; %@ is Claude Code's own button label, Chat about this, always in English",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分の言葉で回答するには、「%@」をタップしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要用自己的话回答，请轻点“%@”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要用自己的話回答，請點「%@」。"
+          }
+        }
+      }
+    },
     "To see Agent banners while Heeler is open, use Settings → Notifications." : {
       "localizations" : {
         "zh-Hans" : {
@@ -90448,6 +91818,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "待它們恢復後再重試。"
+          }
+        }
+      }
+    },
+    "Try again when you're ready to complete the second step." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2段階目の確認を完了する準備ができたら、もう一度お試しください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "准备好完成第二步验证后再重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "準備好完成第二步驗證後再試一次。"
           }
         }
       }
@@ -93980,6 +95372,50 @@
         }
       }
     },
+    "Verification failed" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認に失敗しました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "验证失败"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證失敗"
+          }
+        }
+      }
+    },
+    "Verification timed out" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認がタイムアウトしました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "验证超时"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證逾時"
+          }
+        }
+      }
+    },
     "Verify it before reconnecting." : {
       "localizations" : {
         "ja" : {
@@ -94872,6 +96308,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "等待授權"
+          }
+        }
+      }
+    },
+    "Waiting for file…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルを待っています…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待文件…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待檔案…"
           }
         }
       }

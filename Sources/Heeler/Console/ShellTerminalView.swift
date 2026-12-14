@@ -125,7 +125,7 @@ struct ShellTerminalView: View {
     /// The status bar height of the window this terminal is in; see
     /// `AgentTerminalView.statusBarInset`.
     private var statusBarInset: CGFloat {
-        (sceneWindow?.window ?? mountedWindow.window)?.safeAreaInsets.top ?? 0
+        sceneWindow?.topSafeAreaInset ?? mountedWindow.topSafeAreaInset ?? 0
     }
 
     private var terminalScreen: TerminalScreenView {
@@ -421,6 +421,7 @@ struct ShellTerminalView: View {
                             guard !isReturning else { return }
                             Task { await goBack() }
                         } : nil,
+                    backMenuAction: headerBackMenuAction,
                     actions: backHeaderActions,
                     status: connectionRecoveryTitle.map { AgentDetailHeaderStatus(title: $0) },
                     controlPlacement: headerControlPlacement)
@@ -471,7 +472,8 @@ struct ShellTerminalView: View {
                     ? {
                         guard !isReturning else { return }
                         Task { await goBack() }
-                    } : nil)
+                    } : nil,
+                backMenuAction: headerBackMenuAction)
             .prioritizesVerticalDetailToolbar()
             .sheet(
                 isPresented: Binding(
@@ -602,6 +604,14 @@ struct ShellTerminalView: View {
     /// sidebar neither applies: the split view's swipe brings the list out.
     private var usesSystemBackSwipe: Bool {
         showsBackButton && !backReturnsToAgent
+    }
+
+    private var headerBackMenuAction: AgentDetailHeaderBackAction? {
+        guard !usesVerticalToolbar, showsBackButton || backReturnsToAgent else { return nil }
+        return AgentDetailHeaderBackAction(title: backTitle, isDisabled: isReturning) {
+            guard !isReturning else { return }
+            Task { await goBack() }
+        }
     }
 
     private var backHeaderActions: [AgentDetailHeaderAction] {

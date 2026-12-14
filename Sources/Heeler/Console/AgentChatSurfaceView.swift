@@ -79,7 +79,6 @@ struct AgentChatSurfaceView: View {
     @Environment(\.sceneWindow) private var sceneWindow
     @Environment(\.detailCrossfade) private var detailCrossfade
     @Environment(\.consoleHostFilter) private var hostFilter
-    @Environment(\.revealDetailSidebar) private var revealDetailSidebar
     @Environment(\.showsDetailBackButton) private var showsBackButton
     @Environment(\.usesVerticalToolbar) private var usesVerticalToolbar
     @Environment(\.detailTopChromeInset) private var topChromeInset
@@ -329,7 +328,7 @@ struct AgentChatSurfaceView: View {
     }
 
     private var lifecycleSurface: some View {
-        chatSurface
+        MainActorContent { chatSurface }
         .wearsTheme(themeColors)
         .onAppear {
             presentationModel.isOpening = false
@@ -1084,7 +1083,7 @@ struct AgentChatSurfaceView: View {
             isBackgroundWorkRunning: chat.isBackgroundWorkRunningForTurns,
             foldsFinishedTurns: foldsFinishedTurns,
             isLive: ChatTurnSignals.isLive(hostStatus: console.hostStatuses[agent.hostID], conversation: conversation),
-            olderAwaitsUser: conversation.olderAwaitsUser)
+            olderAwaitsUser: conversation.olderAwaitsUser || conversation.seeksLatestPrompt)
         return TimelineFeed(
             generation: chat.conversationGeneration, revision: conversation.revision,
             older: conversation.older, pending: pending, history: chat.blocked.history, outputs: chat.outputs,
@@ -2999,9 +2998,6 @@ struct AgentChatSurfaceView: View {
                 ? { presentationModel.sharedModals.isTakingPhoto = true } : nil,
             addFile: offers.attachments && program != .amp ? { presentationModel.sharedModals.isSelectingFile = true } : nil,
             showAttachLinks: {},
-            openTerminal: nil,
-            isOpeningTerminal: false,
-            showChanges: showChanges,
             startAgent: offers.newAgent ? { presentationModel.sharedModals.isStartingAgent = true } : nil,
             manageSnippets: { presentationModel.sharedModals.isManagingSnippets = true },
             showSkills: skills != nil ? { presentationModel.sharedModals.isShowingSkillsPicker = true } : nil,
@@ -3018,8 +3014,6 @@ struct AgentChatSurfaceView: View {
                     presentationModel.closeRequest = request
                     presentationModel.isConfirmingClose = true
                 } : nil,
-            backToConsole: { backToConsole() },
-            showAgentTerminal: { showAgentTerminal() },
             closeConfirmation: offers.close
                 ? AgentCloseConfirmation(
                     title: title,
@@ -3030,12 +3024,6 @@ struct AgentChatSurfaceView: View {
                     closeAgent: { Task { await performClose() } })
                 : nil,
             removesSavedChat: removesSavedChat)
-    }
-
-    /// The More menu's Back to Console: the sidebar beside a detail that
-    /// stands next to its list, the list otherwise.
-    private func backToConsole() {
-        if let revealDetailSidebar { revealDetailSidebar() } else { dismiss() }
     }
 
     private var agentSwitcher: TerminalAgentSwitcher {
@@ -3135,7 +3123,7 @@ struct AgentChatSurfaceView: View {
 
     /// The status bar height of the window this view is in.
     private var statusBarInset: CGFloat {
-        (sceneWindow?.window ?? mountedWindow.window)?.safeAreaInsets.top ?? 0
+        sceneWindow?.topSafeAreaInset ?? mountedWindow.topSafeAreaInset ?? 0
     }
 
     private var topInset: CGFloat {

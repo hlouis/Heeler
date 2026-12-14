@@ -463,7 +463,9 @@ package actor HeelerSSHTransport: Transport {
     private let notificationConfigDirectory = SharedAsyncOperation<String>(cachesSuccess: true)
     private let cachedHostHelperLayout = SharedAsyncOperation<HostHelperLayout>(cachesSuccess: true)
     private var usageLimitsOnlySupported: Bool?
+    private var transcriptSkimUnavailable = false
     private var seededEnvironment: RemoteHostEnvironment?
+    private var unreadRememberedHome: String?
     /// What earlier connections to this Host read from it (nil for fixtures
     /// that build a Transport from a bare connection).
     private let rememberedFacts: RememberedHostFacts?
@@ -607,6 +609,11 @@ package actor HeelerSSHTransport: Transport {
                     connection,
                     username: settings.username,
                     credentials: settings.credentials,
+                    endpoint: SecondFactorEndpoint(
+                        username: settings.username, host: settings.routes[index].host,
+                        port: settings.routes[index].port),
+                    answerKeyboardInteractive: settings.hostKeyPolicy.answerKeyboardInteractive,
+                    keyboardInteractiveDidFinish: settings.hostKeyPolicy.keyboardInteractiveDidFinish,
                     timeout: settings.connectTimeout ?? settings.requestTimeout)
             }
         } catch {
@@ -654,6 +661,8 @@ package actor HeelerSSHTransport: Transport {
         let candidates = candidates.filter(settings.routes.indices.contains)
         guard !candidates.isEmpty else { return nil }
         var probe = settings
+        probe.hostKeyPolicy.answerKeyboardInteractive = nil
+        probe.hostKeyPolicy.keyboardInteractiveDidFinish = nil
         probe.requestTimeout = min(settings.requestTimeout, routeProbeTimeout)
         probe.connectTimeout = settings.connectTimeout.map { min($0, routeProbeTimeout) }
         let gate = HostKeyVerificationGate()
@@ -746,13 +755,26 @@ package actor HeelerSSHTransport: Transport {
         }
 
         let jumpEndpoint = try endpoint(host: jump.host, port: jump.port)
+        let jumpAddress = jump.port == 22 ? jump.host : "\(jump.host):\(jump.port)"
+        var jumpPolicy = settings.hostKeyPolicy
+        if let answer = settings.hostKeyPolicy.answerKeyboardInteractive {
+            jumpPolicy.answerKeyboardInteractive = { challenge in
+                await answer(
+                    KeyboardInteractiveChallenge(
+                        name: challenge.name,
+                        instruction: challenge.instruction,
+                        prompts: challenge.prompts,
+                        jumpHost: jumpAddress,
+                        endpoint: challenge.endpoint))
+            }
+        }
         let jumpConnection: SSHConnection
         do {
             jumpConnection = try await connectDirect(
                 endpoint: jumpEndpoint,
                 username: jump.username,
                 credentials: jump.credentials,
-                policy: settings.hostKeyPolicy,
+                policy: jumpPolicy,
                 gate: gate,
                 timeout: dialTimeout,
                 overlay: route.overlay)
@@ -891,6 +913,9 @@ package actor HeelerSSHTransport: Transport {
                     connection,
                     username: username,
                     credentials: credentials,
+                    endpoint: SecondFactorEndpoint(username: username, host: endpoint.host, port: Int(endpoint.port)),
+                    answerKeyboardInteractive: policy.answerKeyboardInteractive,
+                    keyboardInteractiveDidFinish: policy.keyboardInteractiveDidFinish,
                     timeout: timeout)
             }
             return connection
@@ -952,10 +977,107 @@ package actor HeelerSSHTransport: Transport {
         }
     }
 
+    static let keyboardInteractiveTimeout: Duration = .seconds(115)
+
     private static func authenticate(
         _ connection: SSHConnection,
         username: String,
         credentials: SSHCredentials,
+        endpoint: SecondFactorEndpoint,
+        answerKeyboardInteractive: (@Sendable (KeyboardInteractiveChallenge) async -> [String]?)?,
+        keyboardInteractiveDidFinish: (@Sendable (SecondFactorEndpoint, SecondFactorOutcome) async -> Void)?,
+        timeout: Duration
+    ) async throws {
+        let signed = Mutex(false)
+        do {
+            try await authenticate(
+                connection,
+                username: username,
+                credentials: credentials,
+                onSign: { signed.withLock { $0 = true } },
+                timeout: timeout)
+        } catch SSHError.authenticationFailed {
+            guard let answerKeyboardInteractive else { throw SSHError.authenticationFailed }
+            let tried: String
+            if case .password = credentials {
+                tried = "password"
+            } else {
+                guard signed.withLock({ $0 }) else { throw SSHError.authenticationFailed }
+                tried = "publickey"
+            }
+            let methods: [String]
+            do {
+                methods = try await connection.authenticationMethods(
+                    username: username, timeout: timeout)
+            } catch SSHError.cancelled {
+                throw SSHError.cancelled
+            } catch {
+                throw SSHError.authenticationFailed
+            }
+            guard methods.contains("keyboard-interactive"), !methods.contains(tried) else {
+                throw SSHError.authenticationFailed
+            }
+            let userCancelled = Mutex(false)
+            let failure: any Error
+            var outcome = SecondFactorOutcome.abandoned
+            do {
+                try await connection.authenticate(
+                    username: username,
+                    keyboardInteractive: { challenge in
+                        let answers = await answerKeyboardInteractive(
+                            KeyboardInteractiveChallenge(
+                                name: challenge.name,
+                                instruction: challenge.instruction,
+                                prompts: challenge.prompts.map {
+                                    .init(text: $0.text, echo: $0.echo)
+                                },
+                                endpoint: endpoint))
+                        if answers == nil, !Task.isCancelled {
+                            userCancelled.withLock { $0 = true }
+                        }
+                        return answers
+                    },
+                    timeout: max(timeout, keyboardInteractiveTimeout))
+                await keyboardInteractiveDidFinish?(endpoint, .succeeded)
+                return
+            } catch SSHError.cancelled {
+                if userCancelled.withLock({ $0 }) {
+                    failure = TransportError.secondFactorCancelled
+                } else {
+                    failure = SSHError.cancelled
+                }
+            } catch SSHError.authenticationFailed {
+                if userCancelled.withLock({ $0 }) {
+                    failure = TransportError.secondFactorCancelled
+                } else {
+                    failure = TransportError.secondFactorFailed
+                    outcome = .failed
+                }
+            } catch SSHError.timedOut {
+                if userCancelled.withLock({ $0 }) {
+                    failure = TransportError.secondFactorCancelled
+                } else {
+                    failure = TransportError.secondFactorTimedOut
+                }
+            } catch {
+                if userCancelled.withLock({ $0 }) {
+                    failure = TransportError.secondFactorCancelled
+                } else if Task.isCancelled {
+                    failure = SSHError.cancelled
+                } else {
+                    failure = TransportError.secondFactorTimedOut
+                }
+            }
+            await keyboardInteractiveDidFinish?(endpoint, outcome)
+            throw failure
+        }
+    }
+
+    private static func authenticate(
+        _ connection: SSHConnection,
+        username: String,
+        credentials: SSHCredentials,
+        onSign: @escaping @Sendable () -> Void,
         timeout: Duration
     ) async throws {
         switch credentials {
@@ -969,20 +1091,32 @@ package actor HeelerSSHTransport: Transport {
             try await connection.authenticate(
                 username: username,
                 publicKey: deviceKey.publicKeyBlob,
-                signer: { data in try deviceKey.privateKey.signature(for: data) },
+                signer: { data in
+                    let signature = try deviceKey.privateKey.signature(for: data)
+                    onSign()
+                    return signature
+                },
                 timeout: timeout)
         case .ed25519Certificate(let privateKey, let certificateBlob):
             try await connection.authenticate(
                 username: username,
                 publicKey: certificateBlob,
-                signer: { data in try privateKey.signature(for: data) },
+                signer: { data in
+                    let signature = try privateKey.signature(for: data)
+                    onSign()
+                    return signature
+                },
                 timeout: timeout)
         case .rsaSHA512(let rsaKey):
             do {
                 try await connection.authenticate(
                     username: username,
                     publicKey: rsaKey.publicKeyBlob,
-                    signer: { data in try rsaKey.signature(for: data) },
+                    signer: { data in
+                        let signature = try rsaKey.signature(for: data)
+                        onSign()
+                        return signature
+                    },
                     timeout: timeout)
             } catch SSHError.algorithmNegotiationFailed {
                 // The handshake already succeeded, so during authentication
@@ -1031,6 +1165,13 @@ package actor HeelerSSHTransport: Transport {
         let pong = try await request(
             method: "ping", params: HerdrWire.EmptyParams(),
             decoding: PongResponse.self, timeout: timeout, priority: .interactive)
+        return try Self.serverInfo(from: pong)
+    }
+
+    package func ping(onRequestWritten: @escaping @Sendable () async -> Void) async throws -> ServerInfo {
+        let pong = try await request(
+            method: "ping", params: HerdrWire.EmptyParams(),
+            decoding: PongResponse.self, onDispatched: onRequestWritten, priority: .interactive)
         return try Self.serverInfo(from: pong)
     }
 
@@ -3943,10 +4084,22 @@ package actor HeelerSSHTransport: Transport {
     }
 
     /// The socket answered under the remembered home, so it is this
-    /// connection's home for every reader, as if it had been probed.
+    /// connection's home for every reader, as if it had been probed, until
+    /// `homeMovedSinceRemembered` reads the Host's own.
     private func confirmRememberedHome(_ home: RememberedHostFacts.RememberedHome) async {
         guard await rememberedHome()?.path == home.path else { return }
         seededEnvironment = .posix(home: home.path)
+        unreadRememberedHome = home.path
+    }
+
+    package func homeMovedSinceRemembered() async -> Bool {
+        guard let remembered = unreadRememberedHome else { return false }
+        unreadRememberedHome = nil
+        guard let home = try? await readPOSIXHome(priority: .background), home != remembered else {
+            return false
+        }
+        seededEnvironment = .posix(home: home)
+        return true
     }
 
     /// Reads the Host's environment again in place of a remembered home whose
@@ -3984,19 +4137,10 @@ package actor HeelerSSHTransport: Transport {
                 if let seededEnvironment = await self.seededEnvironment {
                     return seededEnvironment
                 }
-                if self.connection.serverIdentification?.contains("Windows") != true {
-                    let result = try await self.runExec(
-                        Self.cLocaleCommand(self.homeCommand),
-                        priority: .interactive)
-                    if result.exitStatus == 0,
-                        let home = Self.markerValue(
-                            in: result.stdout,
-                            prefix: Self.homeOutputPrefix),
-                        RemoteShellPath.isQuotableAbsolute(home)
-                    {
-                        self.rememberedFacts?.remember(home: home)
-                        return .posix(home: home)
-                    }
+                if self.connection.serverIdentification?.contains("Windows") != true,
+                    let home = try await self.readPOSIXHome(priority: .interactive)
+                {
+                    return .posix(home: home)
                 }
                 let windows = try await self.runExec(
                     RemoteHostEnvironment.windowsProbe,
@@ -4011,6 +4155,16 @@ package actor HeelerSSHTransport: Transport {
                 return environment
             }
         }
+    }
+
+    private func readPOSIXHome(priority: SSHChannelAdmission.Priority) async throws -> String? {
+        let result = try await runExec(Self.cLocaleCommand(homeCommand), priority: priority)
+        guard result.exitStatus == 0,
+            let home = Self.markerValue(in: result.stdout, prefix: Self.homeOutputPrefix),
+            RemoteShellPath.isQuotableAbsolute(home)
+        else { return nil }
+        rememberedFacts?.remember(home: home)
+        return home
     }
 
     private var isWindowsHost: Bool {
@@ -5684,12 +5838,17 @@ extension HeelerSSHTransport: HerdrCoreHostConnection {
     }
 
     package func skimTranscript(_ request: HostTranscriptSkim.Request) async throws -> HostTranscriptSkim.Page {
-        guard try await hostPlatform() == .posix else { throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat")) }
+        guard !transcriptSkimUnavailable, try await hostPlatform() == .posix, !transcriptSkimUnavailable else {
+            throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat"))
+        }
         let result = try await runBoundedScript(
             HostTranscriptSkim.script(request), feature: String(localized: "Chat"),
             deadline: HostTranscriptSkim.deadline, remoteSeconds: HostTranscriptSkim.remoteSeconds,
             timeoutMarkerPrefix: "__HEELER_CHAT_SKIM_TIMEOUT_", timedOut: .hostFileTimedOut)
-        guard result.exitStatus != HostTranscriptSkim.unavailableStatus else { throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat")) }
+        if result.exitStatus == HostTranscriptSkim.unavailableStatus {
+            transcriptSkimUnavailable = true
+            throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat"))
+        }
         guard result.exitStatus == 0 else { throw HostTranscriptSkim.Failure.unusable }
         return try HostTranscriptSkim.parse(stdout: result.stdout, request: request)
     }
@@ -6068,5 +6227,41 @@ extension HeelerSSHTransport: PortPreviewConnection {
             connected = false
         }
         return alive
+    }
+}
+
+extension HeelerSSHTransport {
+    package func readHostSystemMetrics() async throws -> HostSystemMetrics {
+        try requireConnected()
+        let nonce = HostSystemMetricsProbe.makeNonce()
+        let onWindows: Bool
+        if isWindowsHost {
+            onWindows = true
+        } else {
+            onWindows = (try? await hostPlatform()) == .nativeWindows
+        }
+        let result: GitExecResult
+        if onWindows {
+            result = try await runWindowsSystemMetricsRead(HostSystemMetricsProbe.windowsCommand(nonce: nonce))
+        } else {
+            result = try await runBoundedScript(
+                HostSystemMetricsProbe.script(nonce: nonce), feature: String(localized: "System usage"),
+                deadline: .seconds(12), remoteSeconds: 8,
+                timeoutMarkerPrefix: "__HEELER_METRICS_READ_TIMEOUT_", timedOut: .hostFileTimedOut,
+                priority: .background)
+        }
+        return try HostSystemMetricsProbe.parse(stdout: result.stdout, nonce: nonce)
+    }
+
+    private func runWindowsSystemMetricsRead(_ command: String) async throws -> GitExecResult {
+        let bound = Duration.seconds(20)
+        do {
+            let result = try await withRequestDeadline(timeout: bound) {
+                try await self.runExec(command, timeout: bound, priority: .background)
+            }
+            return GitExecResult(stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitStatus)
+        } catch TransportError.timedOut {
+            throw TransportError.hostFileTimedOut
+        }
     }
 }

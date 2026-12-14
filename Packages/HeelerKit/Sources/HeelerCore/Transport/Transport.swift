@@ -17,6 +17,8 @@ package protocol Transport: HostServices, HostNotificationFiles, AmpChatHost {
     /// Its soft deadline must not cancel a still-recoverable SSH channel open.
     func ping(timeout: Duration) async throws -> ServerInfo
 
+    func ping(onRequestWritten: @escaping @Sendable () async -> Void) async throws -> ServerInfo
+
     /// Lists the local herdr sessions visible to this SSH account. This is a
     /// Host-level capability and does not depend on the currently selected
     /// API socket, so onboarding can recover from a stale manual selection.
@@ -247,6 +249,8 @@ package protocol Transport: HostServices, HostNotificationFiles, AmpChatHost {
     /// re-establish it" from this flag.
     var isConnected: Bool { get async }
 
+    func homeMovedSinceRemembered() async -> Bool
+
     /// Tears the connection down explicitly, ending every channel it
     /// carries. Terminal: a closed Transport is not reusable.
     func close() async throws
@@ -263,8 +267,15 @@ package extension Transport {
         try? await close()
     }
 
+    func homeMovedSinceRemembered() async -> Bool { false }
+
     func ping(timeout: Duration) async throws -> ServerInfo {
         try await ping()
+    }
+
+    func ping(onRequestWritten: @escaping @Sendable () async -> Void) async throws -> ServerInfo {
+        await onRequestWritten()
+        return try await ping()
     }
 
     /// Test doubles and alternative transports that do not expose Host-level
@@ -417,6 +428,18 @@ package enum SupportedAgentKind: String, CaseIterable, Identifiable, Sendable, E
     package var installerBinDirectory: String? {
         switch self {
         case .kimi: "${KIMI_CODE_HOME:-$HOME/.kimi-code}/bin"
+        default: nil
+        }
+    }
+
+    /// The launch arguments that hand `prompt` to this Agent as its first
+    /// prompt, or nil where Heeler does not know a way to do it. Positional
+    /// prompts come after `--` so a prompt that starts with a dash, or
+    /// follows a variadic flag typed in Arguments, still reads as a prompt.
+    package func firstPromptArguments(_ prompt: String) -> [String]? {
+        switch self {
+        case .claude, .codex: ["--", prompt]
+        case .gemini: ["--prompt-interactive=\(prompt)"]
         default: nil
         }
     }
@@ -1127,6 +1150,9 @@ package indirect enum TransportError: Error, Sendable, Equatable {
     /// The Host rejected our credentials (key not authorized, wrong
     /// password, or the offered auth method is unavailable).
     case authenticationFailed
+    case secondFactorFailed
+    case secondFactorCancelled
+    case secondFactorTimedOut
     /// The device's stored Ed25519 private key cannot be decoded. Reconnecting
     /// cannot repair it; the user must explicitly replace the Device Key.
     case deviceKeyCorrupt
@@ -1328,7 +1354,7 @@ package indirect enum TransportError: Error, Sendable, Equatable {
             .attachExited, .apiRejected, .herdrCoreNotRunning, .herdrCoreInventoryStale,
             .tmuxServerNotRunning, .rexServerNotRunning, .rexSocketUnreachable, .rexRejected:
             true
-        case .authenticationFailed, .tcpForwardingUnavailable,
+        case .authenticationFailed, .secondFactorFailed, .secondFactorCancelled, .secondFactorTimedOut, .tcpForwardingUnavailable,
             .deviceKeyCorrupt, .deviceCertificateExpired, .deviceCertificateNotYetValid, .deviceCertificateMissing, .deviceCertificateCorrupt,
             .rsaKeyCorrupt, .rsaSignatureUnsupported,
             .hostKeyRejected, .hostKeyMismatch,
@@ -1356,6 +1382,7 @@ package indirect enum TransportError: Error, Sendable, Equatable {
         // the race, as it stops a single route, until the user decides.
         case .noRouteReached(let failures):
             !failures.contains(where: \.isHostKeySecurityFailure)
+                && !failures.contains(where: \.isSecondFactorFailure)
                 && failures.contains { $0.error.isRetryable }
         // A peer that is asleep, a slow node, or a device awaiting approval
         // can recover on its own; a missing network, a sign-in, a malformed
@@ -1369,6 +1396,18 @@ package indirect enum TransportError: Error, Sendable, Equatable {
                 .loginRequired, .signedOut, .startFailed:
                 false
             }
+        }
+    }
+    package var isSecondFactorFailure: Bool {
+        switch self {
+        case .secondFactorFailed, .secondFactorCancelled, .secondFactorTimedOut:
+            true
+        case .jumpHostFailed(let underlying):
+            underlying.isSecondFactorFailure
+        case .noRouteReached(let failures):
+            failures.contains { $0.error.isSecondFactorFailure }
+        default:
+            false
         }
     }
 }
@@ -1391,6 +1430,10 @@ package struct RouteFailure: Sendable, Equatable {
     /// excused.
     package var isHostKeySecurityFailure: Bool {
         !mayNameAnotherMachine && error.isHostKeySecurityFailure
+    }
+
+    package var isSecondFactorFailure: Bool {
+        error.isSecondFactorFailure
     }
 
     package init(route: String, mayNameAnotherMachine: Bool, error: TransportError, routeID: UUID? = nil) {

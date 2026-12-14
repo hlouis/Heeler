@@ -26,6 +26,7 @@ package enum ScreenFixture {
         "claude-44-c13-phone-long-q1", "claude-45-c13-phone-long-review-wrapped",
         "claude-46-c13-phone-mixed-q1", "claude-47-c13-phone-mixed-review-quoted",
         "claude-48-c14-keyboard-question-clipped-field", "claude-49-c14-keyboard-question-clipped",
+        "claude-50-preview-notes-open-cursor",
     ]
 
     package static let codex = [
@@ -85,6 +86,11 @@ package enum ScreenFixture {
         "omp-48-html-form-review-unanswered", "omp-49-html-form-note-a-radio-noted",
         "omp-49-html-form-note-b-radio-edit-open", "omp-49-html-form-note-c-checkbox-open",
         "omp-49-html-form-note-d-checkbox-noted", "omp-49-html-form-note-e-checkbox-edit-open",
+        "omp-50-html-form-other-wrapped-62", "omp-51-html-form-text-wrapped-62",
+        "omp-52-html-form-note-wrapped-62", "omp-53-html-form-intro-submit-62",
+        "omp-54-html-form-text-empty-19-5-62", "omp-55-html-form-folded-question-wrapped-40",
+        "omp-56-html-form-folded-question-wrapped-catppuccin-40",
+        "omp-57-html-form-text-image-chip-19-5-62",
     ]
 
     package static let grok = [

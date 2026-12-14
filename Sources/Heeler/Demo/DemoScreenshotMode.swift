@@ -144,6 +144,10 @@ import HeelerDomain
             .environment(voiceInput)
             // The app reads a Host's plugin as its connection comes up.
             .task(id: reachableHosts) { await hostUpdates.hostsDidConnect(Array(reachableHosts)) }
+            .onChange(of: hosts.hosts) { _, updated in
+                console.setHosts(updated)
+                notificationPreferences.setHosts(updated)
+            }
             .task {
                 console.setHosts(hosts.hosts)
                 notificationPreferences.setHosts(hosts.hosts)
@@ -310,14 +314,14 @@ import HeelerDomain
         /// One Host per plugin state, named for it. Only with
         /// `DemoScreenshotMode.pluginStatesArgument`.
         static let pluginStates: [(name: String, plugin: Result<HeelerPluginInstallation?, TransportError>)] = [
-            ("Plugin current (0.13.0)", .success(HeelerPluginInstallation(version: "0.13.0"))),
-            ("Plugin newer than app (0.14.0)",
-             .success(HeelerPluginInstallation(pluginRoot: pluginRoot, version: "0.14.0"))),
+            ("Plugin current (0.14.0)", .success(HeelerPluginInstallation(version: "0.14.0"))),
+            ("Plugin newer than app (0.15.0)",
+             .success(HeelerPluginInstallation(pluginRoot: pluginRoot, version: "0.15.0"))),
             ("Plugin outdated (0.5.0)", .success(HeelerPluginInstallation(version: "0.5.0"))),
             ("Plugin outdated (0.4.0)", .success(HeelerPluginInstallation(version: "0.4.0"))),
             ("Plugin outdated (0.3.0)", .success(HeelerPluginInstallation(version: "0.3.0"))),
             ("Plugin not installed", .success(nil)),
-            ("Plugin disabled (0.13.0)", .success(HeelerPluginInstallation(version: "0.13.0", isEnabled: false))),
+            ("Plugin disabled (0.14.0)", .success(HeelerPluginInstallation(version: "0.14.0", isEnabled: false))),
             ("Plugin disabled + outdated (0.5.0)",
              .success(HeelerPluginInstallation(version: "0.5.0", isEnabled: false))),
             ("Plugin under legacy name + current disabled (0.3.0)",
@@ -325,12 +329,12 @@ import HeelerDomain
                 pluginID: "herdr-mobile.pairing", version: "0.3.0", disabledCurrentIDSource: .github))),
             ("Plugin under legacy name (0.3.0)",
              .success(HeelerPluginInstallation(pluginID: "herdr-mobile.pairing", version: "0.3.0"))),
-            ("Plugin with legacy leftover (0.13.0)",
-             .success(HeelerPluginInstallation(version: "0.13.0", leftoverLegacyIDs: ["herdr-mobile.pairing"]))),
+            ("Plugin with legacy leftover (0.14.0)",
+             .success(HeelerPluginInstallation(version: "0.14.0", leftoverLegacyIDs: ["herdr-mobile.pairing"]))),
             ("Plugin linked locally (0.5.0)", .success(HeelerPluginInstallation(version: "0.5.0", source: .local))),
-            ("Plugin linked locally (0.13.0)", .success(HeelerPluginInstallation(version: "0.13.0", source: .local))),
+            ("Plugin linked locally (0.14.0)", .success(HeelerPluginInstallation(version: "0.14.0", source: .local))),
             ("Plugin manifest unreadable",
-             .success(HeelerPluginInstallation(version: "0.13.0", hasManifestWarning: true))),
+             .success(HeelerPluginInstallation(version: "0.14.0", hasManifestWarning: true))),
             ("Plugin on Windows", .failure(.hostFeatureUnavailable(feature: "The Heeler plugin"))),
             ("Plugin read failed", .failure(.timedOut)),
             // Reads Usage without Claude Code Accounts.
@@ -1277,12 +1281,18 @@ import HeelerDomain
             let claudeDays: [Int]
             let codexDays: [Int]
             let agyDays: [Int]
+            let ompDays: [Int]
+            let piDays: [Int]
             let claudeModels: [String]
             let codexModels: [String]
             let agyModels: [String]
+            let ompModels: [String]
+            let piModels: [String]
             let claudeDirectories: [String]
             let codexDirectories: [String]
             let agyDirectories: [String]
+            let ompDirectories: [String]
+            let piDirectories: [String]
             let claudePercents: (Double, Double)
             let codexPercents: (Double, Double)
             let agyPercents: (Double, Double)
@@ -1309,12 +1319,24 @@ import HeelerDomain
                 8, 0, 0, 11, 15, 7, 19, 10, 0, 14, 18, 21, 13, 9, 3, 0, 16, 20, 14, 22,
                 15, 6, 0, 18, 24, 17, 21, 14, 19, 12,
             ],
+            ompDays: [
+                10, 0, 0, 14, 19, 12, 23, 11, 0, 16, 22, 18, 20, 13, 5, 0, 18, 25, 21, 17,
+                19, 9, 0, 22, 28, 20, 24, 16, 23, 15,
+            ],
+            piDays: [
+                4, 0, 0, 6, 8, 5, 9, 4, 0, 7, 10, 8, 9, 6, 2, 0, 8, 11, 9, 7,
+                8, 4, 0, 9, 12, 8, 10, 7, 9, 6,
+            ],
             claudeModels: ["claude-opus-4-5", "claude-sonnet-4-5"],
             codexModels: ["gpt-5.3-codex"],
             agyModels: ["gemini-4-carbon-high", "gemini-4-hydrogen-medium"],
+            ompModels: ["gpt-6-astra", "claude-sonnet-4-5"],
+            piModels: ["claude-opus-4-5"],
             claudeDirectories: ["/Users/demo/src/storefront", "/Users/demo/src/payments-api"],
             codexDirectories: ["/Users/demo/src/payments-api", "/Users/demo/src/product-docs"],
             agyDirectories: ["/Users/demo/src/storefront", "/Users/demo/src/product-docs"],
+            ompDirectories: ["/Users/demo/src/product-docs", "/Users/demo/src/storefront"],
+            piDirectories: ["/Users/demo/src/storefront"],
             claudePercents: (34, 61), codexPercents: (22, 47), agyPercents: (18, 36),
             home: DemoChatSample.home)
 
@@ -1331,12 +1353,24 @@ import HeelerDomain
                 9, 12, 16, 14, 8, 6, 7, 11, 9, 8, 10, 9, 6, 11, 18, 22, 15, 9, 7, 8,
                 9, 11, 8, 6, 7, 12, 17, 19, 13, 11,
             ],
+            ompDays: [
+                6, 9, 12, 11, 7, 5, 6, 9, 8, 7, 9, 8, 5, 10, 14, 16, 12, 8, 6, 7,
+                8, 10, 7, 5, 6, 10, 14, 15, 11, 9,
+            ],
+            piDays: [
+                3, 4, 6, 5, 3, 2, 3, 4, 3, 3, 4, 3, 2, 4, 6, 7, 5, 3, 2, 3,
+                3, 4, 3, 2, 3, 4, 6, 7, 5, 4,
+            ],
             claudeModels: ["claude-sonnet-4-5", "claude-haiku-4-5"],
             codexModels: ["gpt-5.3-codex", "gpt-5.2"],
             agyModels: ["gemini-4-carbon-high", "gemini-4-hydrogen-medium"],
+            ompModels: ["gpt-6-astra"],
+            piModels: ["claude-sonnet-4-5"],
             claudeDirectories: ["/home/builder/ci/infra", "/srv/builds/mobile"],
             codexDirectories: ["/home/builder/ci/api-gateway", "/srv/builds/mobile"],
             agyDirectories: ["/home/builder/ci/infra", "/srv/builds/mobile"],
+            ompDirectories: ["/home/builder/ci/infra"],
+            piDirectories: ["/srv/builds/mobile"],
             claudePercents: (48, 39), codexPercents: (26, 48), agyPercents: (31, 44),
             home: "/home/builder")
 
@@ -1589,6 +1623,26 @@ import HeelerDomain
                     agy["accountSuggestions"] = [[String: Any]]()
                 }
                 programs.append(agy)
+                let omp: [String: Any] = [
+                    "program": "omp",
+                    "displayName": "Oh My Pi",
+                    "capabilities": ["tokenUsage": true, "accounts": false, "usageLimits": false],
+                    "usageLimits": ["state": "disabled"],
+                    "tokenUsage": tokenUsage(
+                        totals: profile.ompDays.map { $0 * 6_500 }, costPerToken: 0.000_000_85, day: day,
+                        models: profile.ompModels, directories: profile.ompDirectories),
+                ]
+                let pi: [String: Any] = [
+                    "program": "pi",
+                    "displayName": "Pi",
+                    "capabilities": ["tokenUsage": true, "accounts": false, "usageLimits": false],
+                    "usageLimits": ["state": "disabled"],
+                    "tokenUsage": tokenUsage(
+                        totals: profile.piDays.map { $0 * 5_000 }, costPerToken: 0.000_000_75, day: day,
+                        models: profile.piModels, directories: profile.piDirectories),
+                ]
+                programs.append(omp)
+                programs.append(pi)
             }
             let object: [String: Any] = [
                 "version": 1, "runtime": "recorded",

@@ -418,12 +418,16 @@ final class ChatTimelineController: UIViewController, UICollectionViewDelegate {
         layout.isPastEnd = { [weak self] in self?.isHeldPastEnd ?? false }
         layout.visibleBottomOverride = { [weak self] _ in self?.visibleBottom ?? 0 }
         layout.onMeasure = { [weak self] id, height in
-            guard let self, let generation = self.applied?.generation else { return }
-            self.timelineModel?.recordMeasuredHeight(height, for: id, generation: generation)
+            guard let self, let applied = self.applied, let model = self.timelineModel,
+                model.state.identity == applied.identity
+            else { return }
+            model.recordMeasuredHeight(height, for: id, generation: applied.generation)
         }
         layout.onForgetMeasurements = { [weak self] kept in
-            guard let self, let generation = self.applied?.generation else { return }
-            self.timelineModel?.forgetMeasuredHeights(keeping: kept, generation: generation)
+            guard let self, let applied = self.applied, let model = self.timelineModel,
+                model.state.identity == applied.identity
+            else { return }
+            model.forgetMeasuredHeights(keeping: kept, generation: applied.generation)
         }
 
         let registration = UICollectionView.CellRegistration<ChatHostingCell, ChatRowID> {
@@ -524,6 +528,8 @@ final class ChatTimelineController: UIViewController, UICollectionViewDelegate {
     func apply(_ state: ChatTimelineState) {
         loadViewIfNeeded()
         guard let dataSource else { return }
+        let previous = applied
+        let sameConversation = previous?.identity == state.identity
         if olderPull.phase == .requested, !Self.offersOlderHistory(state) { olderRequestHasShown = true }
         // Applying rows clamps an offset past the end to the new end, which
         // the drag or bounce then undoes on its next frame. Past the start
@@ -534,7 +540,7 @@ final class ChatTimelineController: UIViewController, UICollectionViewDelegate {
         if ChatFollowLatch.shouldHoldUpdate(
             isHeldPastEnd: isHeldPastEnd,
             isHeldPastStart: isHeldPastStart,
-            sameGeneration: applied?.generation == state.generation,
+            sameGeneration: sameConversation,
             isHoldingTopJump: isHoldingTopJump,
             isUserScrolling: latch.isUserScrolling,
             isTracking: collectionView.isTracking,
@@ -544,25 +550,27 @@ final class ChatTimelineController: UIViewController, UICollectionViewDelegate {
             return
         }
         heldState = nil
-        if let applied, applied.generation == state.generation, applied.revision == state.revision {
+        if sameConversation, previous?.revision == state.revision {
             return
         }
         let span = PerfTrace.begin("chat.apply")
         defer { PerfTrace.end(span) }
         PerfTrace.count("chat.apply.rows", state.rows.count)
-        let previous = applied
         let oldRows = rowsByID
+        projectionCache.prepare(for: state.identity)
         applied = state
         allRows = Dictionary(state.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         if let selection = textSelection,
-            previous?.generation != state.generation || allRows[selection.rowID]?.selectsTextInPlace != true
+            !sameConversation || allRows[selection.rowID]?.selectsTextInPlace != true
         {
             textSelection = nil
             selection.finish()
         }
 
-        guard let previous, previous.generation == state.generation else {
-            projectionCache.removeAll()
+        guard sameConversation else {
+            if let previous, previous.rowBuilderEpoch != state.rowBuilderEpoch {
+                layout.resetMeasurements()
+            }
             expanded = []
             expandedFiles = [:]
             disclosures = [:]
@@ -582,6 +590,7 @@ final class ChatTimelineController: UIViewController, UICollectionViewDelegate {
             latch.reset()
             noteFollowing()
             if let model = timelineModel,
+                model.state.identity == state.identity,
                 model.measuredConversationGeneration == state.generation,
                 !model.measuredHeights.isEmpty
             {
@@ -1164,6 +1173,7 @@ final class ChatTimelineController: UIViewController, UICollectionViewDelegate {
     /// Folds this turn's groups, reasoning, tool output and file diffs in
     /// one update. Other turns keep their disclosures and measurements.
     func collapseCurrentTrajectory() {
+        settleHeldStateForCommand()
         guard let target = collapseTarget, let dataSource else { return }
         let scope = target.trajectory
         let offset = max(0, rowTop(target.row))
@@ -1807,6 +1817,7 @@ final class ChatTimelineController: UIViewController, UICollectionViewDelegate {
 
     /// Expands or folds a row, keeping its top edge where it is.
     func toggle(_ id: ChatRowID) {
+        settleHeldStateForCommand()
         guard rowsByID[id]?.isExpandable == true else { return }
         if id.isHeader {
             toggleFold(id)
@@ -1822,6 +1833,7 @@ final class ChatTimelineController: UIViewController, UICollectionViewDelegate {
     /// Opens or closes one changed file's diff in a tool row, keeping the
     /// row's top edge where it is.
     func toggleFile(_ id: ChatRowID, path: String) {
+        settleHeldStateForCommand()
         guard case .tool(let tool)? = rowsByID[id]?.content,
             tool.fileChanges?.files.contains(where: { $0.path == path }) == true
         else { return }
@@ -1849,7 +1861,9 @@ final class ChatTimelineController: UIViewController, UICollectionViewDelegate {
         disclosures[id] = lastDisclosure
         if wantsOutput(id, retrying: true) { requestOutput(id) }
         var snapshot = dataSource.snapshot()
-        snapshot.reconfigureItems([id])
+        if snapshot.indexOfItem(id) != nil {
+            snapshot.reconfigureItems([id])
+        }
         UIView.performWithoutAnimation {
             dataSource.apply(snapshot, animatingDifferences: false)
             collectionView.layoutIfNeeded()
@@ -1895,11 +1909,15 @@ final class ChatTimelineController: UIViewController, UICollectionViewDelegate {
         }
     }
 
-    private func beginDisclosure(_ id: ChatRowID) -> ScrollAnchor {
+    private func settleHeldStateForCommand() {
         if latch.isUserScrolling, !collectionView.isTracking {
             latch.userScrollEnded(isAtEnd: false)
         }
         flushHeldStateForCommand()
+    }
+
+    private func beginDisclosure(_ id: ChatRowID) -> ScrollAnchor {
+        settleHeldStateForCommand()
         let anchor = ScrollAnchor.rows([(id, rowTop(id))])
         disclosureAnchor = id
         activeMessageJumpTarget = nil

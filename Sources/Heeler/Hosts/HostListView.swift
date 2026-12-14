@@ -55,6 +55,7 @@ struct HostListView: View {
     @State private var removal: HostRemovalStore
     @State private var certProfileStore = SSHCertificateProfileStore.shared
     @State private var certRenewal = SSHCertificateRenewalController()
+    @State private var systemMetrics: HostSystemMetricsStore?
     /// What each Host was last found to run.
     private let discoveries: HostServerDiscoveryStore
     @Environment(\.hostOnboardingDependencies) private var onboardingDependencies
@@ -80,6 +81,7 @@ struct HostListView: View {
     /// (#359).
     @State private var pendingOnboardingHostID: Host.ID?
     @State private var path: [HostDetailDestination]
+    @State private var editMode: EditMode = .inactive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
@@ -136,6 +138,7 @@ struct HostListView: View {
                 ? [.settings]
                 : Self.requestedPath(initialHostID, opensHostHelper: opensHostHelper, in: store))
         _removal = State(initialValue: HostRemovalStore(store: store))
+        _systemMetrics = State(initialValue: harnessEdits.map { HostSystemMetricsStore(console: $0) })
         _collapsedGroups = State(initialValue: HostHealthGroup.collapsed(in: .standard))
     }
 
@@ -164,74 +167,56 @@ struct HostListView: View {
                         )
                     }
                 } else {
-                    List {
-                        if !unreadableKindCatalogMessages.isEmpty {
-                            Section {
-                                ForEach(unreadableKindCatalogMessages, id: \.self) { message in
-                                    Label {
-                                        Text(message)
-                                            .font(.footnote)
-                                    } icon: {
-                                        Image(systemName: "externaldrive.badge.exclamationmark")
-                                            .foregroundStyle(.orange)
-                                    }
-                                }
-                            }
-                        }
-                        updatesCard
-                        ForEach(HostListEntry.grouped(entries)) { @Sendable section in
-                            MainActorContent {
-                                let isCollapsed = isCollapsed(section.group)
-                                Section {
-                                    if !isCollapsed {
-                                        ForEach(section.entries) { @Sendable entry in
-                                            MainActorContent { row(for: entry) }
-                                        }
-                                    }
-                                } header: {
-                                    HostGroupHeader(
-                                        group: section.group, count: section.entries.count,
-                                        isCollapsed: isCollapsed
-                                    ) { toggle(section.group) }
-                                    .listRowInsets(
-                                        EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
-                                }
-                            }
-                        }
-                    }
-                    .listStyle(.insetGrouped)
-                    .listSectionSpacing(.compact)
-                    .contentMargins(.top, 4, for: .scrollContent)
-                    .readableColumnPage()
+                    hostList
                 }
             }
-            .navigationTitle("Hosts")
+            .navigationTitle(isReordering ? String(localized: "Reorder Hosts") : String(localized: "Hosts"))
             .toolbar {
-                if let onDone {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done", action: onDone)
+                if isReordering {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            withAnimation(reduceMotion ? nil : .snappy) {
+                                editMode = .inactive
+                            }
+                        }
+                        .accessibilityIdentifier("hosts.reorder.done")
                     }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Scan to Pair", systemImage: "qrcode.viewfinder") {
-                        isScanningToPair = true
+                } else {
+                    if let onDone {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done", action: onDone)
+                        }
                     }
-                    .disabled(store.isCatalogUnavailable)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Add Host", systemImage: "plus") { isAddingHost = true }
-                        .disabled(store.isCatalogUnavailable)
-                }
-                if settings != nil {
-                    // An app option, so it does not share the Hosts actions' glass.
-                    if #available(iOS 26.0, *) {
-                        ToolbarSpacer(.fixed, placement: .primaryAction)
+                    if canOrderHosts, onDone == nil {
+                        ToolbarItem(placement: .topBarLeading) {
+                            sortMenu
+                        }
+                    }
+                    if canOrderHosts, onDone != nil {
+                        ToolbarItem(placement: .primaryAction) {
+                            sortMenu
+                        }
                     }
                     ToolbarItem(placement: .primaryAction) {
-                        Button(ConsoleTab.settings.title, systemImage: "gearshape") {
-                            path = [.settings]
+                        Button("Scan to Pair", systemImage: "qrcode.viewfinder") {
+                            isScanningToPair = true
                         }
-                        .accessibilityIdentifier("hosts.settings")
+                        .disabled(store.isCatalogUnavailable)
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Add Host", systemImage: "plus") { isAddingHost = true }
+                            .disabled(store.isCatalogUnavailable)
+                    }
+                    if settings != nil {
+                        if #available(iOS 26.0, *) {
+                            ToolbarSpacer(.fixed, placement: .primaryAction)
+                        }
+                        ToolbarItem(placement: .primaryAction) {
+                            Button(ConsoleTab.settings.title, systemImage: "gearshape") {
+                                path = [.settings]
+                            }
+                            .accessibilityIdentifier("hosts.settings")
+                        }
                     }
                 }
             }
@@ -314,6 +299,16 @@ struct HostListView: View {
                 }
                 discoveries.retain(store.machines.map(\.id))
             }
+            .onChange(of: canOrderHosts) { _, canOrder in
+                if !canOrder, editMode.isEditing {
+                    editMode = .inactive
+                }
+            }
+            .onChange(of: path.isEmpty) { _, isAtRoot in
+                if !isAtRoot, editMode.isEditing {
+                    editMode = .inactive
+                }
+            }
             .task(id: reachedHosts) { await lookForServers() }
         }
         // Over whichever page is up: Host detail and a Server's page ask too.
@@ -333,6 +328,123 @@ struct HostListView: View {
         }
         // Covers Host detail too.
         .readableColumn()
+    }
+
+    private var isReordering: Bool {
+        editMode.isEditing
+    }
+
+    private var canOrderHosts: Bool {
+        !store.isCatalogUnavailable && store.machines.count > 1
+    }
+
+    private var sortOrderBinding: Binding<HostSortOrder> {
+        Binding(
+            get: { store.sortOrder },
+            set: { next in
+                withAnimation(reduceMotion ? nil : .snappy) {
+                    store.setSortOrder(next)
+                }
+            }
+        )
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort By", selection: sortOrderBinding) {
+                ForEach(HostSortOrder.allCases) { @Sendable order in
+                    Text(order.title).tag(order)
+                }
+            }
+            .pickerStyle(.inline)
+            Section {
+                Button("Reorder Hosts", systemImage: "line.3.horizontal") {
+                    withAnimation(reduceMotion ? nil : .snappy) {
+                        editMode = .active
+                    }
+                }
+                .accessibilityIdentifier("hosts.sort.reorder")
+            }
+        } label: {
+            Label("Sort Hosts", systemImage: "arrow.up.arrow.down")
+        }
+        .accessibilityIdentifier("hosts.sort.menu")
+        .accessibilityValue(store.sortOrder.title)
+    }
+
+    private var hostList: some View {
+        List {
+            if isReordering {
+                Section {
+                    ForEach(entries) { @Sendable entry in
+                        MainActorContent { reorderingRow(for: entry) }
+                    }
+                    .onMove { source, destination in
+                        store.moveMachines(fromOffsets: source, toOffset: destination)
+                    }
+                } footer: {
+                    Text("Drag Hosts to set their order across Heeler.")
+                }
+            } else {
+                if !unreadableKindCatalogMessages.isEmpty {
+                    Section {
+                        ForEach(unreadableKindCatalogMessages, id: \.self) { message in
+                            Label {
+                                Text(message)
+                                    .font(.footnote)
+                            } icon: {
+                                Image(systemName: "externaldrive.badge.exclamationmark")
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                    }
+                }
+                updatesCard
+                ForEach(HostListEntry.grouped(entries)) { @Sendable section in
+                    MainActorContent {
+                        let isCollapsed = isCollapsed(section.group)
+                        Section {
+                            if !isCollapsed {
+                                ForEach(section.entries) { @Sendable entry in
+                                    MainActorContent { row(for: entry) }
+                                }
+                            }
+                        } header: {
+                            HostGroupHeader(
+                                group: section.group, count: section.entries.count,
+                                isCollapsed: isCollapsed
+                            ) { toggle(section.group) }
+                            .listRowInsets(
+                                EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
+                        }
+                    }
+                }
+            }
+        }
+        .environment(\.editMode, $editMode)
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
+        .contentMargins(.top, 4, for: .scrollContent)
+        .readableColumnPage()
+        .modifier(
+            HostSystemMetricsSampling(
+                store: systemMetrics, targets: systemMetricsTargets, isAtRoot: path.isEmpty))
+    }
+
+    private func reorderingRow(for entry: HostListEntry) -> some View {
+        let machine = entry.machine
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            HostStatusGlyph(tone: entry.presentation.tone, icon: machine.icon)
+                .fixedSize()
+            HostMachineRowContent(
+                presentation: entry.presentation,
+                showsTrailing: false)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 14))
+        .listRowBackground(ListCard.fill)
+        .deleteDisabled(true)
+        .accessibilityIdentifier("hosts.reorder.row.\(entry.presentation.name)")
     }
 
     @ViewBuilder
@@ -406,6 +518,7 @@ struct HostListView: View {
 
     private var entries: [HostListEntry] {
         let updates = updates?.snapshot
+        let readings = systemMetrics?.readings ?? [:]
         return store.machines.map { machine in
             HostListEntry(
                 machine: machine,
@@ -414,11 +527,17 @@ struct HostListView: View {
                     statuses: connectionStatuses,
                     standingFailures: standingFailures,
                     latencies: latencies,
+                    systemMetrics: readings,
                     syncIssues: syncIssues,
                     canRetry: retryConnection != nil),
                 unseen: discoveries.unseen(on: machine).map(\.key.badgeLabel),
                 updateTag: updates?.tag(for: machine.id))
         }
+    }
+
+    private var systemMetricsTargets: [HostMachine.ID: Host.ID] {
+        guard systemMetrics != nil else { return [:] }
+        return HostSystemMetricsStore.targets(in: store.machines, statuses: connectionStatuses)
     }
 
     /// Returns the Host's actionable certificate issue when its stored certificate
@@ -510,12 +629,15 @@ struct HostListView: View {
         // and VoiceOver offers it as one of the row's actions.
         NavigationLink(value: HostDetailDestination.host(machine.representative.id)) {
             HStack(alignment: .center, spacing: 12) {
-                HostStatusGlyph(tone: entry.presentation.tone)
-                    .fixedSize()
-                HostMachineRowContent(
-                    presentation: entry.presentation, unseen: entry.unseen,
-                    updateTag: entry.updateTag, showsTrailing: !isRemoving && stopped.isEmpty,
-                    subtitleOverride: certIssue?.headline)
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    HostStatusGlyph(tone: entry.presentation.tone, icon: machine.icon)
+                        .fixedSize()
+                    HostMachineRowContent(
+                        presentation: entry.presentation, unseen: entry.unseen,
+                        updateTag: entry.updateTag, showsTrailing: !isRemoving && stopped.isEmpty,
+                        subtitleOverride: certIssue?.headline)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if isRemoving {
                     ProgressView()
                         .controlSize(.small)
@@ -680,6 +802,27 @@ private struct HostRemovalAlerts: ViewModifier {
             } message: {
                 Text(removal.errorMessage ?? "")
             }
+    }
+}
+
+private struct HostSystemMetricsSampling: ViewModifier {
+    let store: HostSystemMetricsStore?
+    let targets: [HostMachine.ID: Host.ID]
+    let isAtRoot: Bool
+    @State private var isOnScreen = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var isSampling: Bool { isOnScreen && isAtRoot && scenePhase == .active }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { isOnScreen = true }
+            .onDisappear {
+                isOnScreen = false
+                store?.setSampling(false)
+            }
+            .onChange(of: targets, initial: true) { _, targets in store?.setTargets(targets) }
+            .onChange(of: isSampling, initial: true) { _, isSampling in store?.setSampling(isSampling) }
     }
 }
 

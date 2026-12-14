@@ -263,6 +263,14 @@ capture.
   herdr reported Idle; `claude-49` is the same question after `up`, the
   focus on `Large` and the footer on one row, which herdr reported
   Blocked. Nothing needed scrubbing.
+- `claude-50` comes from Claude Code 2.1.337 on herdr 0.9.5 (2026-12-09,
+  isolated backend, a local fake Messages API, `--setting-sources
+  project,local --permission-mode default` in a scratch directory), read at
+  72×40 after Heeler sent `2`, `1` and `n` to a question with previews. The
+  notes field is open and empty, and with the pane focused Claude draws its
+  placeholder as a reverse-video cursor cell on `A` followed by dim
+  `dd notes on this design…`. The footer wraps between `edit in` and
+  `VS Code`. Nothing needed scrubbing.
 
 Scrubbing used the same same-length replacements as above, so every column
 is as captured. The shell prompt on the first row of `claude-00-trust.ansi`
@@ -302,6 +310,19 @@ file keeps the capture's number and name behind the `pi-` or `omp-` prefix.
   name or the note above says otherwise, Oh My Pi's 120.
 - The shell rows of `pi-03`, `pi-06`, `omp-21` and `omp-33` keep the probe's
   `SOCK=`/`HOME=` echo and the shell prompt.
+- `omp-50` through `omp-57` come from Oh My Pi 19.5.1 driven against the local
+  fake OpenAI-completions model server by `scripts/capture-omp-dialog-screens.py`
+  in isolated tmux panes (2026-12-12, `C.UTF-8`, 62×32 and 40×32): wrapped
+  `Other:` answer (`omp-50`), wrapped single-line text input (`omp-51`),
+  wrapped inline option note (`omp-52`), Submit review page of a form with
+  leading intro text (`omp-53`), OMP 19.5.1 empty single-line text placeholder
+  without a reverse-video block cursor (`omp-54`), a 40-column folded question
+  wrapping onto two rows on the Submit review page under the default dark theme
+  (`omp-55`), the same 40-column folded question under the `dark-catppuccin`
+  theme where question text uses an explicit 24-bit foreground color (`omp-56`),
+  and a single-line text input whose value is only a pasted image chip drawn in
+  bold foreground color (`omp-57`).
+  Nothing needed scrubbing.
 
 Scrubbing replaced the account name as above and the shell prompt's
 `user@host` with `developer@probe-host-placeholder-01`, both with

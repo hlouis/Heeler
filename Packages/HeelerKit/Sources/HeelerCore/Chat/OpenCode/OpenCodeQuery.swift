@@ -20,7 +20,7 @@ package struct OpenCodeQuery: Equatable, Sendable {
         /// The newest root sessions started in a directory, for Chat's candidate
         /// list (ADR 0034). It reads no session, so the query names none.
         case recentSessions(directory: String, limit: Int)
-        case savedSessions(since: Int64, limit: Int)
+        case savedSessions(since: Int64, before: OpenCodeSessionCursor? = nil, limit: Int)
     }
 
     /// Which OpenCode's tables hold the session.
@@ -28,8 +28,7 @@ package struct OpenCodeQuery: Equatable, Sendable {
         /// OpenCode 2's `session_v2` and `session_message`, where 2.x also keeps
         /// the sessions it imported from 1.x.
         case v2
-        /// OpenCode 1.x's `session`, `message` and `part`, for a session no
-        /// OpenCode 2 has imported.
+        case v2Parts
         case v1
     }
 
@@ -47,6 +46,16 @@ package struct OpenCodeQuery: Equatable, Sendable {
 }
 
 /// What a poll already holds, so the query reads only what changed.
+package struct OpenCodeSessionCursor: Equatable, Hashable, Sendable {
+    package var updated: Int64
+    package var id: String
+
+    package init(updated: Int64, id: String) {
+        self.updated = updated
+        self.id = id
+    }
+}
+
 package struct OpenCodePollCursor: Equatable, Sendable {
     /// The session's event counter at the last read; nil always reads as
     /// changed.
@@ -80,6 +89,7 @@ package enum OpenCodeQueryResponse: Equatable, Sendable {
     /// The event counter has not moved since the cursor's read.
     case unchanged(eventSeq: Int64?)
     case records(OpenCodeRecords)
+    case sessionParts
     /// The store has no such session. `otherStores` names the store files
     /// beside the default one (`opencode-<channel>.db`), on tail reads only.
     case sessionMissing(otherStores: [String])
