@@ -99,16 +99,17 @@ struct QuestionFormCard: View {
         BlockedOptionGroup {
             ForEach(Array(question.options.enumerated()), id: \.offset) { @Sendable index, option in
                 MainActorContent {
+                    let detail = question.optionDetail(at: index)
                     if question.isMultiSelect {
                         BlockedOptionRow(
-                            label: option.label, detail: option.detail, mark: .check(draft.isChecked(index))
+                            label: option.label, detail: detail, mark: .check(draft.isChecked(index))
                         ) {
                             draft.toggle(index)
                         }
                         .divided(index > 0)
                     } else {
                         BlockedOptionRow(
-                            label: option.label, detail: option.detail, mark: .choice(draft.isChosen(index))
+                            label: option.label, detail: detail, mark: .choice(draft.isChosen(index))
                         ) {
                             choose(index)
                         }
@@ -133,9 +134,6 @@ struct QuestionFormCard: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Antigravity CLI's multi-select page takes one too: its
-            // `Write-in...` goes with the checks. Claude's page for a
-            // question with previews has no row to type into.
             if !question.hasPreviews, !question.isMultiSelect || form.writesInWithSelection {
                 BlockedTextField(
                     placeholder: String(localized: "Type your own answer"),

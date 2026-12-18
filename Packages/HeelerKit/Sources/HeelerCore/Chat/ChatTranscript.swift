@@ -911,6 +911,15 @@ package struct ChatQuestion: Equatable, Codable, Sendable {
         }
     }
 
+    package enum FieldKind: String, Equatable, Codable, Sendable {
+        case radio
+        case checkbox
+        case select
+        case selectMultiple
+        case boolDeck
+        case text
+    }
+
     /// The program's id for the question, when it has one.
     package var id: String?
     package var header: String?
@@ -918,6 +927,7 @@ package struct ChatQuestion: Equatable, Codable, Sendable {
     package var options: [Option]
     /// Claude's `multiSelect`: the answer may be several options.
     package var isMultiSelect: Bool
+    package var fieldKind: FieldKind?
     /// The option the Agent recommends, by index, when it names one (Oh
     /// My Pi's `recommended`).
     package var recommendedIndex: Int?
@@ -933,13 +943,15 @@ package struct ChatQuestion: Equatable, Codable, Sendable {
 
     package init(
         id: String? = nil, header: String? = nil, text: String, options: [Option] = [],
-        isMultiSelect: Bool = false, recommendedIndex: Int? = nil, answer: String? = nil, isSkipped: Bool = false
+        isMultiSelect: Bool = false, fieldKind: FieldKind? = nil, recommendedIndex: Int? = nil,
+        answer: String? = nil, isSkipped: Bool = false
     ) {
         self.id = id
         self.header = header
         self.text = text
         self.options = options
         self.isMultiSelect = isMultiSelect
+        self.fieldKind = fieldKind
         self.recommendedIndex = recommendedIndex
         self.answer = answer
         self.isSkipped = isSkipped
@@ -952,10 +964,26 @@ package struct ChatQuestion: Equatable, Codable, Sendable {
         !isMultiSelect && options.contains { $0.preview != nil }
     }
 
+    package func isRecommendedOption(at index: Int) -> Bool {
+        recommendedIndex == index && options.indices.contains(index)
+    }
+
+    package func optionDetail(at index: Int) -> String? {
+        guard options.indices.contains(index) else { return nil }
+        let raw = options[index].detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = raw?.isEmpty == false ? raw : nil
+        guard isRecommendedOption(at: index) else { return detail }
+        let badge = String(
+            localized: "Recommended",
+            comment: "Under the answer the agent recommends on a question card")
+        guard let detail, detail != badge else { return badge }
+        return "\(badge) · \(detail)"
+    }
+
     // `queuedAnswer` is deliberately absent: decoding leaves it nil. An
     // entry cached before `recommendedIndex` decodes without one.
     private enum CodingKeys: String, CodingKey {
-        case id, header, text, options, isMultiSelect, recommendedIndex, answer, isSkipped
+        case id, header, text, options, isMultiSelect, fieldKind, recommendedIndex, answer, isSkipped
     }
 
     package init(from decoder: any Decoder) throws {
@@ -965,6 +993,7 @@ package struct ChatQuestion: Equatable, Codable, Sendable {
         text = try container.decode(String.self, forKey: .text)
         options = try container.decode([Option].self, forKey: .options)
         isMultiSelect = try container.decode(Bool.self, forKey: .isMultiSelect)
+        fieldKind = try container.decodeIfPresent(FieldKind.self, forKey: .fieldKind)
         recommendedIndex = try container.decodeIfPresent(Int.self, forKey: .recommendedIndex)
         answer = try container.decodeIfPresent(String.self, forKey: .answer)
         // An entry cached before `isSkipped` decodes as not skipped, rather

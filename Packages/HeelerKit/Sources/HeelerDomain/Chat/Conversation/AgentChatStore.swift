@@ -1538,12 +1538,22 @@ package final class AgentChatStore {
     /// Reads the tail window of one Antigravity CLI Swarm member's full
     /// transcript for the Swarm sheet's read-only worker conversation peek.
     package func loadSwarmWorkerTranscript(
-        conversationID: String, isWorking: Bool
+        conversationID: String, isWorking: Bool, loadsEarlier: Bool = false
     ) async -> Result<ChatTranscript, ChatToolOutputFailure> {
         guard program == .agy, case .following = conversation.phase, isHostConnected, let engine else {
             return .failure(.notFollowing)
         }
-        return await engine.agySwarmTranscript(of: conversationID, isWorking: isWorking)
+        return await engine.agySwarmTranscript(
+            of: conversationID, isWorking: isWorking, loadsEarlier: loadsEarlier)
+    }
+
+    package func loadSwarmWorkerOutput(
+        conversationID: String, tool: ChatToolActivity
+    ) async -> Result<ChatExpandedOutput, ChatToolOutputFailure> {
+        guard program == .agy, case .following = conversation.phase, isHostConnected, let engine else {
+            return .failure(.notFollowing)
+        }
+        return await engine.agySwarmOutput(of: conversationID, tool: tool)
     }
 
     package func loadAgentTranscript(
@@ -4200,6 +4210,14 @@ package final class AgentChatStore {
         if isAwaitingSession { next.phase = .unavailable(awaitingReason) }
         if olderRequest != nil, next.older == .available { next.older = .loading }
         if next.entriesVersion != conversation.entriesVersion { lastActivity = now() }
+        if conversation.isFromCache, !next.isFromCache, artifactSideScan.directoryItems.isEmpty,
+            case .following = next.phase, snapshot.readFailure == nil
+        {
+            let cachedDirectory = conversation.transcript.artifacts.filter { $0.source == .sessionDirectory }
+            if !cachedDirectory.isEmpty {
+                artifactSideScan.directoryItems = cachedDirectory
+            }
+        }
         conversation = next
         recomputeArtifacts()
         // A prompt the transcript recorded since: the terminal is back in

@@ -582,6 +582,7 @@ package actor ChatConversationEngine {
     private var codexRoot: String?
     private let artifactDirectoryLimits: ChatArtifactDirectoryFollower.Limits
     private var artifactDirectoryFollower = ChatArtifactDirectoryFollower()
+    private var restoredDirectoryArtifacts: [ChatArtifact]?
     private let claudeArtifactBackscanLimits: ClaudeArtifactBackscan.Limits
     private var claudeArtifactBackscan = ClaudeArtifactBackscan()
     private var backscannedArtifacts: [ChatArtifact] = []
@@ -1107,7 +1108,7 @@ package actor ChatConversationEngine {
         let mergedArtifacts = ChatArtifactMerger.merge(
             transcript: transcript.artifacts,
             earlier: backscannedArtifacts,
-            directory: artifactDirectoryFollower.currentResult.items)
+            directory: restoredDirectoryArtifacts ?? artifactDirectoryFollower.currentResult.items)
         if let lastSave {
             if lastSave.revision == snapshot.revision, lastSavedArtifacts == mergedArtifacts { return }
             if !force, date.timeIntervalSince(lastSave.date) < saveInterval { return }
@@ -1756,7 +1757,7 @@ package actor ChatConversationEngine {
             let currentDir = artifactDirectoryFollower.currentResult
             let currentBackscan = claudeArtifactBackscan.currentStatus
             return ChatArtifactSideScanResult(
-                directoryItems: currentDir.items,
+                directoryItems: restoredDirectoryArtifacts ?? currentDir.items,
                 backscannedItems: backscannedArtifacts,
                 isScanningEarlier: false,
                 hitBackscanCap: currentBackscan.hitBudgetCap,
@@ -1780,9 +1781,12 @@ package actor ChatConversationEngine {
                 isCancellation: Self.isCancellation)
             if case .following(let currentPath) = snapshot.phase, currentPath == path {
                 artifactDirectoryFollower = follower
+                if follower.hasCompletedScan {
+                    restoredDirectoryArtifacts = nil
+                }
             }
             return ChatArtifactSideScanResult(
-                directoryItems: result.items,
+                directoryItems: restoredDirectoryArtifacts ?? result.items,
                 backscannedItems: backscannedArtifacts,
                 isScanningEarlier: false,
                 hitBackscanCap: false,
@@ -1830,8 +1834,21 @@ package actor ChatConversationEngine {
     /// `transcript_full.jsonl` on demand for the Swarm sheet's read-only worker
     /// conversation peek.
     package func agySwarmTranscript(
-        of conversationID: String, isWorking: Bool
+        of conversationID: String, isWorking: Bool, loadsEarlier: Bool = false
     ) async -> Result<ChatTranscript, ChatToolOutputFailure> {
+        let workerPath: String
+        switch agySwarmPath(conversationID) {
+        case .success(let path): workerPath = path
+        case .failure(let failure): return .failure(failure)
+        }
+        let (peek, result) = await peekedTranscript(
+            agyWorkerPeek, path: workerPath, isWorking: isWorking, loadsEarlier: loadsEarlier,
+            makeReducer: { AgyTranscriptReducer() })
+        agyWorkerPeek = peek
+        return result
+    }
+
+    private func agySwarmPath(_ conversationID: String) -> Result<String, ChatToolOutputFailure> {
         guard reference.program == .agy,
             case .following(let path) = snapshot.phase
         else {
@@ -1844,10 +1861,7 @@ package actor ChatConversationEngine {
         let workerPath = AgyTranscriptLocator.transcriptPath(
             inFolder: AgyTranscriptLocator.folder(in: root, id: workerID))
         guard RemoteFilePath.isAcceptable(workerPath) else { return .failure(.gone) }
-        let (peek, result) = await peekedTranscript(
-            agyWorkerPeek, path: workerPath, isWorking: isWorking, makeReducer: { AgyTranscriptReducer() })
-        agyWorkerPeek = peek
-        return result
+        return .success(workerPath)
     }
 
     package func claudeAgentTranscript(
@@ -2000,6 +2014,17 @@ package actor ChatConversationEngine {
         }
     }
 
+    package func agySwarmOutput(
+        of conversationID: String, tool: ChatToolActivity
+    ) async -> Result<ChatExpandedOutput, ChatToolOutputFailure> {
+        guard let reference = tool.output, let peek = agyWorkerPeek,
+            case .success(let workerPath) = agySwarmPath(conversationID), peek.path == workerPath
+        else {
+            return .failure(.notFollowing)
+        }
+        return await peekedOutput(of: tool, at: reference, in: peek)
+    }
+
     package func claudeAgentOutput(
         of agentID: String, tool: ChatToolActivity
     ) async -> Result<ChatExpandedOutput, ChatToolOutputFailure> {
@@ -2008,7 +2033,16 @@ package actor ChatConversationEngine {
         else {
             return .failure(.notFollowing)
         }
-        guard reference.length <= ChatToolPreview.maximumFetchBytes else { return .failure(.tooLong) }
+        return await peekedOutput(of: tool, at: reference, in: peek)
+    }
+
+    private func peekedOutput(
+        of tool: ChatToolActivity, at reference: ChatOutputReference, in peek: PeekedConversation
+    ) async -> Result<ChatExpandedOutput, ChatToolOutputFailure> {
+        guard reference.length <= ChatToolPreview.maximumFetchBytes else {
+            return await skimmedOutput(of: tool, at: reference, defaultPath: peek.path, reducer: peek.reducer)
+                ?? .failure(.tooLong)
+        }
         do {
             guard let line = try await peek.follower.line(at: reference, files: files) else { return .failure(.gone) }
             return try await expandedOutput(of: tool, in: line, reducer: peek.reducer)
@@ -2021,21 +2055,26 @@ package actor ChatConversationEngine {
     }
 
     private func skimmedOutput(
-        of tool: ChatToolActivity, at reference: ChatOutputReference
+        of tool: ChatToolActivity, at reference: ChatOutputReference,
+        defaultPath: String? = nil, reducer overrideReducer: (any ChatTranscriptReducer)? = nil
     ) async -> Result<ChatExpandedOutput, ChatToolOutputFailure>? {
-        guard var profile = adapter.limits.skim, let skim = files.skimTranscript, let source, let reducer else {
+        let resolvedPath = defaultPath ?? source?.path
+        let activeReducer = overrideReducer ?? reducer
+        guard var profile = adapter.limits.skim, let skim = files.skimTranscript,
+            let resolvedPath, let activeReducer
+        else {
             return nil
         }
         profile.detailCap = ChatToolPreview.expandedLimits.bytes
         profile.bulkCap = profile.detailCap
         let request = HostTranscriptSkim.Request(
-            path: reference.path ?? source.path, start: reference.offset,
+            path: reference.path ?? resolvedPath, start: reference.offset,
             end: reference.offset + UInt64(reference.length) + 1, profile: profile)
         do {
             guard case .lines(let window) = try await skim(request), let line = window.lines.first,
                 line.offset == reference.offset, line.length == reference.length
             else { return .failure(.gone) }
-            return try await expandedOutput(of: tool, in: line, reducer: reducer)
+            return try await expandedOutput(of: tool, in: line, reducer: activeReducer)
         } catch {
             return nil
         }
@@ -2553,7 +2592,12 @@ package actor ChatConversationEngine {
         olderUnreadable = false
         olderSearch = nil
         needsProjection = false
-        let restored = Self.restoredTranscript(from: cached)
+        var restored = Self.restoredTranscript(from: cached)
+        let directoryArtifacts = restored.artifacts.filter { $0.source == .sessionDirectory }
+        restored.artifacts.removeAll { $0.source == .sessionDirectory }
+        if movedLayout || !artifactDirectoryFollower.hasCompletedScan {
+            restoredDirectoryArtifacts = directoryArtifacts
+        }
         update(mayChangeEntries: true) {
             $0.transcript = restored
             $0.phase = .following(path: path)
