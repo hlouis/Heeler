@@ -625,6 +625,12 @@ package actor ChatConversationEngine {
     private let agySwarmLimits: AgySwarmFollower.Limits
     private var agySwarm = AgySwarmFollower()
     private var agyWorkerPeek: PeekedConversation?
+    private let agySideQuestionLimits: AgySideQuestionFollower.Limits
+    private var agySideQuestions = AgySideQuestionFollower()
+    private var agySideQuestionWakes = 0
+    private var grokSideQuestions = GrokSideQuestionFollower()
+    private var ompSideQuestions = OmpSideQuestionFollower()
+    private var sideQuestionWakes = 0
     private var claudeAgentPeek: PeekedConversation?
     /// Where the Agent's own program keeps Transcripts, from a check of its process
     /// (ADR 0034): Claude Code's config dir, or Pi's or Oh My Pi's sessions folder.
@@ -649,6 +655,7 @@ package actor ChatConversationEngine {
         workflowLimits: WorkflowLimits = WorkflowLimits(),
         agyBackgroundWorkLimits: AgyBackgroundWorkFollower.Limits = AgyBackgroundWorkFollower.Limits(),
         agySwarmLimits: AgySwarmFollower.Limits = AgySwarmFollower.Limits(),
+        agySideQuestionLimits: AgySideQuestionFollower.Limits = AgySideQuestionFollower.Limits(),
         artifactDirectoryLimits: ChatArtifactDirectoryFollower.Limits = ChatArtifactDirectoryFollower.Limits(),
         claudeArtifactBackscanLimits: ClaudeArtifactBackscan.Limits = ClaudeArtifactBackscan.Limits(),
         transcriptRoot: String? = nil,
@@ -674,6 +681,7 @@ package actor ChatConversationEngine {
         self.workflowLimits = workflowLimits
         self.agyBackgroundWorkLimits = agyBackgroundWorkLimits
         self.agySwarmLimits = agySwarmLimits
+        self.agySideQuestionLimits = agySideQuestionLimits
         self.artifactDirectoryLimits = artifactDirectoryLimits
         self.claudeArtifactBackscanLimits = claudeArtifactBackscanLimits
         self.now = now
@@ -1577,23 +1585,7 @@ package actor ChatConversationEngine {
             guard let outputPath = item.outputPath, let slash = outputPath.lastIndex(of: "/") else { continue }
             return String(outputPath[..<slash])
         }
-        guard
-            let listing = try await files.list(
-                RemoteFileListingRequest(directory: "/tmp", kinds: [.directory], namePrefix: "claude-", maximumEntries: 32)
-            )
-        else { return nil }
-        for entry in listing.entries {
-            guard
-                let folder = ClaudeTranscriptLocation.taskOutputDirectory(
-                    temporaryDirectory: RemoteFilePath.join("/tmp", entry.name), transcriptPath: transcriptPath)
-            else { continue }
-            do {
-                if let status = try await files.status(folder), status.kind == .directory { return folder }
-            } catch TransportError.hostFileUnreadable(_) {
-                continue
-            }
-        }
-        return nil
+        return try await (files.claudeTaskRoots ?? ClaudeTaskRoots()).folder(transcriptPath: transcriptPath, files: files)
     }
 
     private func openCommandOutputs(in folder: String) async throws -> [String: String] {
@@ -1742,6 +1734,113 @@ package actor ChatConversationEngine {
             return result
         }
         return agySwarm.snapshot(isLive: false, at: date)
+    }
+
+    package func wakeAgySideQuestions() {
+        agySideQuestionWakes += 1
+        agySideQuestions.wake()
+    }
+
+    package func wakeSideQuestions() {
+        switch reference.program {
+        case .agy:
+            wakeAgySideQuestions()
+        case .grok:
+            sideQuestionWakes += 1
+            grokSideQuestions.wake()
+        case .omp:
+            sideQuestionWakes += 1
+            ompSideQuestions.wake()
+        case .claude, .codex, .pi, .opencode, .droid, .devin, .amp:
+            break
+        }
+    }
+
+    package func followSideQuestions(expectingActivity: Bool = false) async -> ChatSideQuestionPoll {
+        switch reference.program {
+        case .agy:
+            let snapshot = await followAgySideQuestions(expectingActivity: expectingActivity)
+            return ChatSideQuestionPoll(
+                observations: snapshot.map(ChatSideQuestionObservation.agy) ?? [],
+                isLive: snapshot?.isLive ?? true,
+                agySnapshot: snapshot)
+        case .grok:
+            let date = now()
+            guard case .following(let path) = snapshot.phase,
+                !snapshot.isFromCache,
+                snapshot.readFailure == nil
+            else {
+                return grokSideQuestions.snapshot(isLive: false)
+            }
+            var follower = grokSideQuestions
+            let wakes = sideQuestionWakes
+            let result = await follower.poll(
+                transcriptPath: path,
+                sessionID: reference.sessionID,
+                files: files,
+                expectingActivity: expectingActivity,
+                at: date,
+                isCancellation: Self.isCancellation)
+            if case .following(let currentPath) = snapshot.phase, currentPath == path {
+                if sideQuestionWakes != wakes { follower.wake() }
+                grokSideQuestions = follower
+                return result
+            }
+            return grokSideQuestions.snapshot(isLive: false)
+        case .omp:
+            let date = now()
+            guard case .following(let path) = snapshot.phase,
+                !snapshot.isFromCache,
+                snapshot.readFailure == nil
+            else {
+                return ompSideQuestions.snapshot(isLive: false)
+            }
+            var follower = ompSideQuestions
+            let wakes = sideQuestionWakes
+            let result = await follower.poll(
+                transcriptPath: path,
+                files: files,
+                expectingActivity: expectingActivity,
+                at: date,
+                isCancellation: Self.isCancellation)
+            if case .following(let currentPath) = snapshot.phase, currentPath == path {
+                if sideQuestionWakes != wakes { follower.wake() }
+                ompSideQuestions = follower
+                return result
+            }
+            return ompSideQuestions.snapshot(isLive: false)
+        case .claude, .codex, .pi, .opencode, .droid, .devin, .amp:
+            return ChatSideQuestionPoll()
+        }
+    }
+
+    package func followAgySideQuestions(expectingActivity: Bool = false) async -> AgySideQuestionSnapshot? {
+        guard reference.program == .agy else { return nil }
+        let date = now()
+        guard case .following(let path) = snapshot.phase,
+            !snapshot.isFromCache,
+            snapshot.readFailure == nil,
+            let parentID = AgyTranscriptLocator.sessionID(ofTranscript: path)
+        else {
+            return agySideQuestions.snapshot(isLive: false, at: date)
+        }
+        var follower = agySideQuestions
+        let wakes = agySideQuestionWakes
+        let result = await follower.poll(
+            root: AgyTranscriptLocator.root(ofTranscript: path),
+            parentID: parentID,
+            parentOffset: snapshot.readOffset,
+            files: files,
+            limits: agySideQuestionLimits,
+            expectingActivity: expectingActivity,
+            at: date,
+            isCancellation: Self.isCancellation)
+        if case .following(let currentPath) = snapshot.phase, currentPath == path {
+            if agySideQuestionWakes != wakes { follower.wake() }
+            agySideQuestions = follower
+            return result
+        }
+        return agySideQuestions.snapshot(isLive: false, at: date)
     }
 
     package func followArtifacts(

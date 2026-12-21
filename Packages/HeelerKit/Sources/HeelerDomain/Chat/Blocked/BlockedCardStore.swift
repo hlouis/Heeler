@@ -104,6 +104,8 @@ package final class BlockedCardStore {
         package var notice: String?
         package init(session: String) { self.session = session }
     }
+    @ObservationIgnored private var waitingForms: Set<String> = []
+    @ObservationIgnored private var unreachableForms: Set<String> = []
     package var droidRevision: DroidRevision?
     @ObservationIgnored package var unsentAnswers: UnsentText?
     @ObservationIgnored package var onRecoverUnsentAnswer: (@MainActor (String) -> Void)?
@@ -122,6 +124,12 @@ package final class BlockedCardStore {
     package func keepTypedAnswer(_ text: String, field: Int, on card: BlockedCard) {
         unsentAnswers?.keepAnswer(text, to: card.dialog.fingerprint.value, field: field)
     }
+    @ObservationIgnored private var terminalPreamble: String?
+    @ObservationIgnored private var recentProse: [String] = []
+    @ObservationIgnored private var lastEntryID: ChatEntryID?
+    @ObservationIgnored private var preambleAnchor: ChatEntryID?
+    @ObservationIgnored private var preambleGeneration: Int?
+    @ObservationIgnored package private(set) var preambleRead: Task<Void, Never>?
     package private(set) var droidStartupStep: String?
     package private(set) var droidHooksDisabled = false
     package private(set) var progress: Progress = .ready
@@ -135,6 +143,34 @@ package final class BlockedCardStore {
     package private(set) var history = BlockedHistory()
     /// Folded to a bar; a new dialog unfolds it.
     package var isCollapsed = false
+    @ObservationIgnored private var keptDraft: (generation: Int, draft: QuestionFormDraft)?
+    @ObservationIgnored private var keptSelection: (generation: Int, ordinals: Set<Int>)?
+
+    package func formDraft(for form: QuestionForm) -> QuestionFormDraft? {
+        guard let keptDraft, keptDraft.generation == dialogGeneration, keptDraft.draft.form == form else {
+            return nil
+        }
+        return keptDraft.draft
+    }
+
+    package func keepFormDraft(_ draft: QuestionFormDraft) {
+        keptDraft = (dialogGeneration, draft)
+    }
+
+    package func keepFormDraft(_ draft: QuestionFormDraft, on card: BlockedCard) {
+        keptDraft = (dialogGeneration, draft)
+        for index in draft.form.questions.indices {
+            keepTypedAnswer(draft.persistedText(at: index), field: index, on: card)
+        }
+    }
+
+    package func checkedSelection() -> Set<Int>? {
+        keptSelection?.generation == dialogGeneration ? keptSelection?.ordinals : nil
+    }
+
+    package func keepCheckedSelection(_ ordinals: Set<Int>) {
+        keptSelection = (dialogGeneration, ordinals)
+    }
     /// Bumped when another dialog shows, and not when the same one's focus
     /// moves, which on OpenCode swaps a permission's lines for its rule's.
     /// The card's identity, so a note or choice made on one dialog's card
@@ -355,6 +391,19 @@ package final class BlockedCardStore {
     package func update(transcript: ChatTranscript, recordEnd: UInt64? = nil) {
         let waiting = Set(pendingRequests.compactMap(\.callID))
         pendingRequests = transcript.pendingRequests
+        let prose = transcript.entries.suffix(20).compactMap { entry -> String? in
+            switch entry.content {
+            case .assistant(let message): message.text
+            case .reasoning(let reasoning): reasoning.text
+            default: nil
+            }
+        }
+        recentProse = prose
+        lastEntryID = transcript.entries.last?.id
+        if terminalPreamble != nil, !showsQuestionCard, lastEntryID != preambleAnchor {
+            terminalPreamble = nil
+        }
+        publishPreamble()
         rexRecordEnd = recordEnd
         let openCalls = Set(pendingRequests.compactMap(\.callID))
         if openCalls != waiting { consecutiveCleanIdleReads = 0 }
@@ -533,6 +582,25 @@ package final class BlockedCardStore {
             notice = Self.changedMessage
             return
         }
+        if shownCard == nil || shownCard == shown, let request = AgyAnswer.request(action, on: shown.dialog),
+           await answeredAgy(request, on: shown) {
+            return
+        }
+        if shownCard == nil || shownCard == shown, let request = shown.request,
+           let choice = ClaudeAnswer.choice(action, on: shown.dialog, request: request),
+           await answeredClaude(choice, request, on: shown, action: action) {
+            return
+        }
+        if program == .omp, shown.dialog.kind == .ompQuestion, shownCard == nil || shownCard == shown,
+           let request = shown.request, request.questions.count == 1,
+           let answer = Self.formAnswer(action, on: shown.dialog),
+           await answeredForm([answer], request, on: shown, action: action) {
+            return
+        }
+        if shownCard == nil || shownCard == shown, let choice = CodexAnswer.choice(action, on: shown.dialog),
+           await answeredCodex(choice, on: shown, action: action) {
+            return
+        }
         guard beginRexAnswer(shown, from: shownCard) else { return }
         defer { actingRexCard = nil }
         if program.pinsComposerToSession, shownCard != shown {
@@ -563,7 +631,9 @@ package final class BlockedCardStore {
             onSent: { [self] in
                 switch action {
                 case .focus, .openNote, .expandQuestions: break
-                default: unsentAnswers?.forgetAnswers(to: shown.dialog.fingerprint.value)
+                default:
+                    keptDraft = nil
+                    unsentAnswers?.forgetAnswers(to: shown.dialog.fingerprint.value)
                 }
                 if answerKind != .unknown { holdAnsweredRexCall() }
                 await io.recordAnswer?(answerKind)
@@ -669,6 +739,25 @@ package final class BlockedCardStore {
             await answerPi(payload, on: shown)
             return
         }
+        if shown.dialog.kind == .agyQuestion, shownCard == nil || shownCard == shown,
+           let request = AgyAnswer.request(questions: form.questions.map(\.text), answers: answers),
+           await answeredAgy(request, on: shown) {
+            return
+        }
+        if shown.dialog.kind == .claudeQuestion, shownCard == nil || shownCard == shown, let request = shown.request,
+           let choice = ClaudeAnswer.answers(for: request, answers),
+           await answeredClaude(choice, request, on: shown) {
+            return
+        }
+        if program == .omp, shown.takesData || shown.dialog.kind == .ompQuestion,
+           shownCard == nil || shownCard == shown,
+           let request = shown.request, await answeredForm(answers, request, on: shown) {
+            return
+        }
+        if shown.takesData {
+            finish(notice: Self.changedMessage)
+            return
+        }
         guard beginRexAnswer(shown, from: shownCard) else { return }
         actingSessionCheck = shownSessionCheck
         defer {
@@ -747,6 +836,7 @@ package final class BlockedCardStore {
                     else {
                         return
                     }
+                    keptDraft = nil
                     unsentAnswers?.forgetAnswers(to: shown.dialog.fingerprint.value)
                     current = turned
                     page = review
@@ -815,7 +905,10 @@ package final class BlockedCardStore {
             else {
                 return
             }
-            if index == 0 { unsentAnswers?.forgetAnswers(to: shown.dialog.fingerprint.value) }
+            if index == 0 {
+                keptDraft = nil
+                unsentAnswers?.forgetAnswers(to: shown.dialog.fingerprint.value)
+            }
             // Codex and Antigravity CLI submit every answer with the last
             // one.
             if index == form.questions.count - 1, program == .codex || program == .agy {
@@ -860,6 +953,7 @@ package final class BlockedCardStore {
         }
         switch outcome {
         case .delivered:
+            keptDraft = nil
             unsentAnswers?.forgetAnswers(to: shown.dialog.fingerprint.value)
             piCallsWithoutCard.insert(callID)
             await io.recordAnswer?(.answer)
@@ -873,6 +967,244 @@ package final class BlockedCardStore {
         case .unknown:
             finish(notice: String(localized: "Heeler sent the answers but Pi hasn't confirmed them yet. Check the terminal before sending again."))
         }
+    }
+
+    private func answeredAgy(_ request: AgyAnswer.Request, on shown: BlockedCard) async -> Bool {
+        guard let deliver = io.answerAgy else { return false }
+        progress = .acting
+        notice = nil
+        closedPromptNotice = nil
+        let fingerprint = shown.dialog.fingerprint
+        guard let fresh = await observeBeforeActing() else {
+            finish(notice: Self.unreadMessage)
+            return true
+        }
+        present(fresh)
+        guard fresh.result.fingerprint == fingerprint, fresh.result.dialog != nil else {
+            if fresh.result.dialog == nil, fresh.result.excerpt?.isQuestion != true {
+                closedPromptNotice = Self.closedMessage
+            }
+            finish(notice: Self.changedMessage)
+            return true
+        }
+        let outcome: AgyAnswer.Outcome
+        do {
+            outcome = try await deliver(request)
+        } catch TransportError.hostFeatureUnavailable {
+            progress = .ready
+            return false
+        } catch TransportError.hostFileTimedOut {
+            outcome = .unknown
+        } catch {
+            finish(notice: Self.sendFailure(error))
+            return true
+        }
+        switch outcome {
+        case .delivered:
+            keptDraft = nil
+            unsentAnswers?.forgetAnswers(to: fingerprint.value)
+            let declines: Bool
+            switch request {
+            case .questions:
+                declines = false
+            case .command(_, let allow), .file(_, let allow):
+                declines = !allow
+            }
+            await io.recordAnswer?(declines ? .decline : .answer)
+            let closed = await poll(within: timing.confirmationWindow) { $0.result.fingerprint?.matches(fingerprint) != true }
+            if closed.isMet, let last = closed.last {
+                progress = .ready
+                unconfirmedFingerprint = nil
+                quietSince = clock.now()
+                switch request {
+                case .questions:
+                    break
+                case .command(_, let allow), .file(_, let allow):
+                    if let id = shown.request?.callID {
+                        answeredCalls.insert(id)
+                        if allow { history.record(.allowed, forCall: id) }
+                    }
+                }
+                present(last)
+                if declines {
+                    if content == .none { answerHandedTurnBack = true }
+                    composerFocusRequest += 1
+                }
+            } else {
+                unconfirmedFingerprint = fingerprint
+                if let last = closed.last?.result.fingerprint, last.matches(fingerprint) {
+                    unconfirmedFingerprint = fingerprint.merging(last)
+                }
+                finish(notice: String(localized: "The Agent hasn't responded yet. Answer in the terminal if it stays."))
+            }
+        case .unknown:
+            unconfirmedFingerprint = fingerprint
+            finish(notice: String(localized: "Heeler sent the answers but Antigravity hasn't confirmed them yet. Check the terminal before sending again."))
+        case .absent:
+            progress = .ready
+            return false
+        }
+        return true
+    }
+
+    private func answeredClaude(
+        _ choice: ClaudeAnswer.Choice, _ request: ChatPendingRequest, on shown: BlockedCard,
+        action: DialogAction? = nil
+    ) async -> Bool {
+        guard let prepare = io.prepareClaudeAnswer else { return false }
+        progress = .acting
+        notice = nil
+        closedPromptNotice = nil
+        let fingerprint = shown.dialog.fingerprint
+        guard let deliver = try? await prepare(choice, request),
+              let current = await observeBeforeActing(), current.result.fingerprint == fingerprint
+        else {
+            progress = .ready
+            return false
+        }
+        let outcome: ClaudeAnswer.Outcome
+        do {
+            outcome = try await deliver()
+        } catch {
+            finish(notice: Self.sendFailure(error))
+            return true
+        }
+        switch outcome {
+        case .absent:
+            progress = .ready
+            return false
+        case .unknown:
+            unsentAnswers?.forgetAnswers(to: fingerprint.value)
+            unconfirmedFingerprint = fingerprint
+            finish(notice: String(localized: "Heeler sent the answer but Claude Code hasn't confirmed it yet. Check the terminal before sending again."))
+        case .delivered:
+            unsentAnswers?.forgetAnswers(to: fingerprint.value)
+            await io.recordAnswer?(choice.declines ? .decline : .answer)
+            let closed = await poll(within: timing.confirmationWindow) { $0.result.fingerprint != fingerprint }
+            if closed.isMet, let last = closed.last {
+                progress = .ready
+                unconfirmedFingerprint = nil
+                quietSince = clock.now()
+                if let action { record(action, on: shown) }
+                present(last)
+            } else {
+                unconfirmedFingerprint = fingerprint
+                if let last = closed.last?.result.fingerprint, last.matches(fingerprint) {
+                    unconfirmedFingerprint = fingerprint.merging(last)
+                }
+                finish(notice: String(localized: "The Agent hasn't responded yet. Answer in the terminal if it stays."))
+            }
+        }
+        return true
+    }
+
+    private static func formAnswer(_ action: DialogAction, on dialog: BlockedDialog) -> QuestionFormAnswer? {
+        switch action {
+        case .choose(let ordinal) where dialog.option(ordinal)?.role == .answer: .option(ordinal - 1)
+        case .respond(let ordinal, let text) where dialog.option(ordinal)?.role == .otherText: .text(text)
+        default: nil
+        }
+    }
+
+    private func answeredForm(
+        _ answers: [QuestionFormAnswer], _ request: ChatPendingRequest, on shown: BlockedCard,
+        action: DialogAction? = nil
+    ) async -> Bool {
+        guard let deliver = io.answerPiQuestion, let callID = request.callID,
+              let payload = PiQuestionAnswer.formPayload(for: request, answers)
+        else { return false }
+        progress = .acting
+        notice = nil
+        closedPromptNotice = nil
+        let fingerprint = shown.dialog.fingerprint
+        guard let current = await observeBeforeActing(), current.result.fingerprint == fingerprint else {
+            progress = .ready
+            return false
+        }
+        let outcome: PiQuestionAnswer.Outcome
+        do {
+            outcome = try await deliver(callID, payload)
+        } catch {
+            progress = .ready
+            return false
+        }
+        switch outcome {
+        case .absent where shown.takesData:
+            waitingForms.remove(callID)
+            unreachableForms.insert(callID)
+            finish(notice: String(localized: "Heeler's extension can't reach this question. Answer it in the terminal."))
+        case .absent, .refused:
+            progress = .ready
+            return false
+        case .unknown:
+            finish(notice: String(localized: "Heeler sent the answers but Oh My Pi hasn't confirmed them yet. Check the terminal before sending again."))
+        case .delivered:
+            keptDraft = nil
+            unsentAnswers?.forgetAnswers(to: fingerprint.value)
+            await io.recordAnswer?(.answer)
+            let closed = await poll(within: timing.confirmationWindow) { $0.result.fingerprint != fingerprint }
+            progress = .ready
+            unconfirmedFingerprint = nil
+            if closed.isMet, let last = closed.last {
+                if let action { record(action, on: shown) }
+                present(last)
+            } else {
+                finish(notice: String(localized: "The Agent hasn't responded yet. Answer in the terminal if it stays."))
+            }
+        }
+        return true
+    }
+
+    private func answeredCodex(
+        _ choice: CodexAnswer.Choice, on shown: BlockedCard, action: DialogAction
+    ) async -> Bool {
+        guard let deliver = io.answerCodex else { return false }
+        progress = .acting
+        notice = nil
+        closedPromptNotice = nil
+        let fingerprint = shown.dialog.fingerprint
+        guard let current = await observeBeforeActing(), current.result.fingerprint == fingerprint else {
+            progress = .ready
+            return false
+        }
+        let outcome: CodexAnswer.Outcome
+        do {
+            outcome = try await deliver(choice)
+        } catch {
+            progress = .ready
+            return false
+        }
+        switch outcome {
+        case .absent:
+            progress = .ready
+            return false
+        case .unknown:
+            unconfirmedFingerprint = fingerprint
+            finish(notice: String(localized: "Heeler sent the answer but Codex hasn't confirmed it yet. Check the terminal before sending again."))
+        case .delivered:
+            let isDecline = choice.reply == .cancel || choice.reply == .decline
+            unsentAnswers?.forgetAnswers(to: fingerprint.value)
+            await io.recordAnswer?(isDecline ? .decline : .answer)
+            let closed = await poll(within: timing.confirmationWindow) { $0.result.fingerprint != fingerprint }
+            if closed.isMet, let last = closed.last {
+                progress = .ready
+                unconfirmedFingerprint = nil
+                quietSince = clock.now()
+                record(action, on: shown)
+                present(last)
+                if isDecline {
+                    if content == .none { answerHandedTurnBack = true }
+                    composerFocusRequest += 1
+                }
+            } else {
+                unconfirmedFingerprint = fingerprint
+                if let last = closed.last?.result.fingerprint, last.matches(fingerprint) {
+                    unconfirmedFingerprint = fingerprint.merging(last)
+                }
+                finish(notice: String(localized: "The Agent hasn't responded yet. Answer in the terminal if it stays."))
+            }
+        }
+        return true
     }
 
     /// The generic card's option button.
@@ -998,6 +1330,7 @@ package final class BlockedCardStore {
         guard progress != .acting, readsScreen else { return }
         limitFirstUnknownRead()
         let observation = await observe()
+        await noteWaitingForm(observation)
         let awaitingRexSessionCheck = readRexRequests != nil && isAwaitingRexSessionCheck?() == true
         let holdsAwaitingRexTrust =
             readRexRequests != nil
@@ -1038,6 +1371,16 @@ package final class BlockedCardStore {
         } else {
             consecutiveCleanIdleReads = 0
         }
+    }
+
+    private func noteWaitingForm(_ observation: DialogObservation?) async {
+        guard program == .omp, let isWaiting = io.piQuestionWaiting, let dialog = observation?.result.dialog,
+            [.ompQuestion, .ompQuestionReview].contains(dialog.kind),
+            let callID = matchingRequest(for: dialog)?.callID,
+            !waitingForms.contains(callID), !unreachableForms.contains(callID),
+            await isWaiting(callID)
+        else { return }
+        waitingForms.insert(callID)
     }
 
     /// The idle read found no dialog it names, or failed: it was the one
@@ -1779,6 +2122,7 @@ package final class BlockedCardStore {
             firstSeen = fingerprint.map { ($0, clock.now()) }
             shownSessionCheck = fingerprint == nil ? nil : captureSessionCheck?()
             dialogGeneration += 1
+            keptDraft = nil
             if let degraded, fingerprint.map(degraded.fingerprint.matches) != true { self.degraded = nil }
             if fingerprint != nil {
                 isCollapsed = false
@@ -1802,9 +2146,11 @@ package final class BlockedCardStore {
                 next = .generic(Self.excerpt(of: dialog, on: observation.screen, reason: degraded.reason))
             } else {
                 if let id = request?.callID { noteShown(dialog, forCall: id) }
-                next = .card(BlockedCard(conversationGeneration: captureSessionCheck == nil ? nil : inputConversationGeneration,
+                var card = BlockedCard(conversationGeneration: captureSessionCheck == nil ? nil : inputConversationGeneration,
                     target: observedDroidTarget, patch: observedDroidPatch, dialog: dialog, request: request,
-                    rexRecordEnd: recordEnd))
+                    rexRecordEnd: recordEnd)
+                card.takesData = request?.callID.map(waitingForms.contains) ?? false
+                next = .card(card)
             }
         case .unrecognized(let excerpt):
             next = .generic(excerpt)
@@ -1822,6 +2168,7 @@ package final class BlockedCardStore {
         if note != unreadableNote { unreadableNote = note }
         if next != .none, answerHandedTurnBack { answerHandedTurnBack = false }
         if next != content { content = next }
+        readPreambleIfNeeded()
         switch content {
         case .card(let card):
             recoverUnsentAnswers(excluding: card.dialog.fingerprint.value)
@@ -1830,6 +2177,47 @@ package final class BlockedCardStore {
         case .none, .generic, .unreadable:
             break
         }
+    }
+
+    private var showsQuestionCard: Bool {
+        if case .card(let card) = content { card.dialog.kind == .claudeQuestion } else { false }
+    }
+
+    private func readPreambleIfNeeded() {
+        guard case .card(let card) = content, card.dialog.kind == .claudeQuestion,
+              let readHistory = io.readHistory
+        else {
+            preambleRead?.cancel()
+            preambleRead = nil
+            return
+        }
+        let generation = dialogGeneration
+        guard preambleGeneration != generation else { return }
+        preambleRead?.cancel()
+        preambleGeneration = generation
+        terminalPreamble = nil
+        publishPreamble()
+        preambleRead = Task { [weak self] in
+            let screen = try? await readHistory()
+            guard !Task.isCancelled, let self,
+                  self.dialogGeneration == generation,
+                  self.preambleGeneration == generation,
+                  self.showsQuestionCard,
+                  let screen,
+                  let dialog = ClaudeDialogParser.parse(screen).dialog, dialog.title == card.dialog.title
+            else { return }
+            self.terminalPreamble = ClaudeQuestionPreamble.text(above: dialog.rows.lowerBound, in: screen)
+            self.preambleAnchor = self.lastEntryID
+            self.publishPreamble()
+        }
+    }
+
+    private func publishPreamble() {
+        let shown = terminalPreamble.flatMap { text -> BlockedHistory.TerminalReply? in
+            guard !ClaudeQuestionPreamble.isShown(text, in: recentProse) else { return nil }
+            return .init(id: ChatEntryID("terminal-reply-\(preambleGeneration ?? 0)"), text: text)
+        }
+        if history.terminalReply != shown { history.terminalReply = shown }
     }
 
     /// Why the Agent is Blocked, said in place of the key pad, for a
@@ -1886,6 +2274,7 @@ package final class BlockedCardStore {
         shownSessionCheck = nil
         displayedRexKey = nil
         degraded = nil
+        keptDraft = nil
         if recoveringUnsentAnswers, !replacesComposer {
             recoverUnsentAnswers(excluding: nil)
         }
