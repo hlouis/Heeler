@@ -34,9 +34,6 @@ __pycache__/
 # macOS
 .DS_Store
 
-# This machine's signing identity (Config/Base.xcconfig)
-Config/Local.xcconfig
-
 # Local-only notes and experiments
 .local/
 
@@ -49,3 +46,6 @@ Config/Local.xcconfig
 
 # Lefthook per-developer overrides
 lefthook-local.yml
+
+# Per-contributor signing overrides (CONTRIBUTING.md).
+Configs/Local.xcconfig

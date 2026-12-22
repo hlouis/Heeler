@@ -1,14 +1,16 @@
 name: Heeler
 options:
+  bundleIdPrefix: dev.bybee
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
   minimumXcodeGenVersion: "2.42.0"
 
-# Signing identity (team, bundle ID prefix, App Group) lives in the xcconfig.
+# Team, bundle IDs and entitlements; a gitignored Local.xcconfig overrides
+# them for a contributor's own team (CONTRIBUTING.md).
 configFiles:
-  Debug: Config/Base.xcconfig
-  Release: Config/Base.xcconfig
+  Debug: Configs/Signing.xcconfig
+  Release: Configs/Signing.xcconfig
 
 settings:
   base:
@@ -91,7 +93,7 @@ targets:
         # Acknowledgements (BuildSourceRevision). `make archive` and
         # release.yml set it; other builds leave it empty.
         HeelerSourceRevision: $(HEELER_SOURCE_REVISION)
-        # NotificationKeyStore.sharedAccessGroup, from Config/Base.xcconfig.
+        # NotificationKeyStore.sharedAccessGroup, from Configs/Signing.xcconfig.
         HeelerAppGroup: $(HEELER_APP_GROUP)
         # Without this an iPhone holds app-driven animation to 60Hz, while the
         # system keyboard next to it runs at 120Hz.
@@ -115,21 +117,10 @@ targets:
           - CFBundleURLName: dev.bybee.heeler
             CFBundleURLSchemes:
               - heeler
-    entitlements:
-      path: Sources/Heeler/Heeler.entitlements
-      properties:
-        # Development here covers Debug/local device builds (sandbox APNs);
-        # App Store / TestFlight re-signing flips it to production, so the
-        # APNs environment follows the build configuration (#71).
-        aps-environment: development
-        # Shared with the Notification Service Extension; doubles as the
-        # Keychain access group holding the Notification Keys.
-        com.apple.security.application-groups:
-          - $(HEELER_APP_GROUP)
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: $(HEELER_BUNDLE_ID_PREFIX).heeler
+        PRODUCT_BUNDLE_IDENTIFIER: $(HEELER_BUNDLE_ID)
         # Home-screen name; the App Store listing is "Heeler for herdr".
         INFOPLIST_KEY_CFBundleDisplayName: Heeler
         MARKETING_VERSION: "0.1.18"
@@ -199,11 +190,6 @@ targets:
     platform: iOS
     sources:
       - Sources/HeelerNotificationService
-    entitlements:
-      path: Sources/HeelerNotificationService/HeelerNotificationService.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - $(HEELER_APP_GROUP)
     info:
       path: Sources/HeelerNotificationService/Info.plist
       properties:
@@ -222,7 +208,7 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(HEELER_BUNDLE_ID_PREFIX).heeler.NotificationService
+        PRODUCT_BUNDLE_IDENTIFIER: $(HEELER_BUNDLE_ID).NotificationService
         MARKETING_VERSION: "0.1.18"
         CURRENT_PROJECT_VERSION: "43"
         # Match the containing app's iPhone and iPad device family.
@@ -243,11 +229,6 @@ targets:
       - Sources/HeelerWidgets
       - Sources/HeelerUsageCore
       - Sources/Heeler/Console/AgentStatusPalette.swift
-    entitlements:
-      path: Sources/HeelerWidgets/HeelerWidgets.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - $(HEELER_APP_GROUP)
     info:
       path: Sources/HeelerWidgets/Info.plist
       properties:
@@ -265,7 +246,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(HEELER_BUNDLE_ID_PREFIX).heeler.Widgets
+        PRODUCT_BUNDLE_IDENTIFIER: $(HEELER_BUNDLE_ID).Widgets
         MARKETING_VERSION: "0.1.18"
         CURRENT_PROJECT_VERSION: "43"
         # Match the containing app's iPhone and iPad device family.
@@ -356,7 +337,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: $(HEELER_BUNDLE_ID_PREFIX).heeler.tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(HEELER_BUNDLE_ID).tests
         SWIFT_EMIT_LOC_STRINGS: "NO"
         ENABLE_TESTABILITY: NO
     dependencies:
@@ -387,7 +368,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: $(HEELER_BUNDLE_ID_PREFIX).heeler.live-tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(HEELER_BUNDLE_ID).live-tests
         SWIFT_EMIT_LOC_STRINGS: "NO"
         ENABLE_TESTABILITY: NO
     dependencies:

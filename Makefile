@@ -11,9 +11,7 @@ ARCHIVE := build/Heeler.xcarchive
 DERIVED_DEVICE ?= build/DerivedData-device
 DERIVED_SIMULATOR ?= build/DerivedData-simulator
 DERIVED ?= $(DERIVED_DEVICE)
-# The built app's bundle ID, read when the recipe runs; Config/Local.xcconfig
-# may change its prefix. $(1) is the products directory.
-APP_ID = $$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' '$(1)/Heeler.app/Info.plist')
+APP_ID  ?= $(strip $(shell awk -F= '/^[[:space:]]*HEELER_BUNDLE_ID[[:space:]]*=/{v=$$2; sub(/\/\/.*/,"",v); gsub(/^[[:space:]]+|[[:space:]]+$$/,"",v); if (v!="") id=v} END{print (id!=""?id:"dev.bybee.heeler")}' /dev/null $(wildcard Configs/Signing.xcconfig) $(wildcard Configs/Local.xcconfig)))
 SIM     ?= iPhone 17
 SIM_IPAD ?= iPad Pro 13-inch (M5)
 SIM_DESTINATION ?= platform=iOS Simulator,name=$(SIM)
@@ -217,8 +215,7 @@ build-device: check-device generate source-packages
 install: build-device ## Build Debug, install on the iPhone, and relaunch it
 	xcrun devicectl device install app --device $(DEVICE) \
 		$(DERIVED)/Build/Products/Debug-iphoneos/Heeler.app
-	xcrun devicectl device process launch --terminate-existing --device $(DEVICE) \
-		"$(call APP_ID,$(DERIVED)/Build/Products/Debug-iphoneos)" \
+	xcrun devicectl device process launch --terminate-existing --device $(DEVICE) $(APP_ID) \
 		|| echo "Installed, but the launch was refused (device locked?). Unlock it and open Heeler."
 
 check-device-ipad:
@@ -247,8 +244,7 @@ sim: generate source-packages ## Build Debug and run it on the simulator (overri
 	xcrun simctl boot '$(SIM)' 2>/dev/null || true
 	open -a Simulator
 	xcrun simctl install booted $(DERIVED)/Build/Products/Debug-iphonesimulator/Heeler.app
-	xcrun simctl launch --terminate-running-process booted \
-		"$(call APP_ID,$(DERIVED)/Build/Products/Debug-iphonesimulator)"
+	xcrun simctl launch --terminate-running-process booted $(APP_ID)
 
 sim-ipad: ## Build Debug and run it on the iPad simulator (override with SIM_IPAD=<name>)
 	$(MAKE) sim SIM='$(SIM_IPAD)'
@@ -268,8 +264,7 @@ sim-id: build-sim ## Install and launch the app on SIMULATOR_UDID only
 	xcrun simctl boot '$(SIMULATOR_UDID)' 2>/dev/null || true
 	xcrun simctl bootstatus '$(SIMULATOR_UDID)' -b
 	xcrun simctl install '$(SIMULATOR_UDID)' $(DERIVED)/Build/Products/Debug-iphonesimulator/Heeler.app
-	xcrun simctl launch --terminate-running-process '$(SIMULATOR_UDID)' \
-		"$(call APP_ID,$(DERIVED)/Build/Products/Debug-iphonesimulator)"
+	xcrun simctl launch --terminate-running-process '$(SIMULATOR_UDID)' $(APP_ID)
 
 archive: generate ## Archive locally for inspection (no distribution upload)
 	@# HEELER_SOURCE_REVISION names the commit in About › Acknowledgements;

@@ -281,11 +281,11 @@ struct AgentChatSurfaceView: View {
                     perform: { await switchConversation($0) })
             }
         }
-        .fullScreenCover(item: $presentationModel.previewedFile) { preview in
+        .fullScreenCover(item: shownFilePreview) { preview in
             filePreview(preview)
         }
         .workspaceTerminalOverview(
-            isPresented: $presentationModel.isShowingTerminalOverview, drawer: workspaceDrawer,
+            isPresented: $presentationModel.isShowingTerminalOverview, scope: .agents, drawer: workspaceDrawer,
             screenColors: terminal.themes.selection(for: themeAppearance).screenColors(for: themeAppearance),
             onPick: pickFromTerminalOverview)
         .alert("Couldn't Change Setting", isPresented: Binding(
@@ -297,6 +297,12 @@ struct AgentChatSurfaceView: View {
             Text(presentationModel.permissionErrorMessage ?? "")
         }
         .sshCertificateRenewalSheets(controller: certRenewal)
+    }
+
+    private var shownFilePreview: Binding<HostFilePreview?> {
+        Binding(
+            get: { presentationModel.previewedFile.flatMap { $0.isReadyToShow ? $0 : nil } },
+            set: { presentationModel.previewedFile = $0 })
     }
 
     private func filePreview(_ preview: HostFilePreview) -> some View {
@@ -1292,7 +1298,7 @@ struct AgentChatSurfaceView: View {
                 let name = RemoteHostPath.lastComponent(of: ChatImagePath.resolve(written, cwd: nil) ?? written)
                 presentationModel.composerKeyboardDismissRequest += 1
                 presentationModel.previewedFile?.discard()
-                presentationModel.previewedFile = HostFilePreview(
+                let preview = HostFilePreview(
                     path: path, name: name, displayTitle: title, size: nil, modified: nil,
                     files: files, hostID: agent.hostID, openedBy: agent.agent.terminalID,
                     cache: console.hostFileCache, pace: presentationModel.previewPace,
@@ -1302,6 +1308,8 @@ struct AgentChatSurfaceView: View {
                         presentationModel.previewedFile = nil
                         showFolder?(folder)
                     })
+                presentationModel.previewedFile = preview
+                preview.openBeforeShowing(waitingAtMost: .milliseconds(500))
             },
             offersFiles: showFiles != nil,
             thumbnails: chat?.thumbnails,
@@ -1795,7 +1803,11 @@ struct AgentChatSurfaceView: View {
             keyboardIsLeaving: keyboardIsLeaving,
             supportsCommandMode: supportsCommandMode,
             sideChatAvailability: sideChatAvailability,
-            composerButtons: console.composerButtons.layout(for: agent.hostID))
+            composerButtons: console.composerButtons.layout(for: agent.hostID),
+            sendToTargets: console.capabilities(for: agent.hostID).composerSend
+                ? console.sendToTargets(for: agent)
+                : [],
+            offersMentions: chat?.agySwarm == nil)
     }
 
     private var composerStatus: AgentStatus {
@@ -1850,6 +1862,7 @@ struct AgentChatSurfaceView: View {
             interrupt: stopInterrupt,
             supportsCommandMode: supportsCommandMode,
             buttonLayout: console.composerButtons.layout(for: hostID),
+            sendTo: composerSendTo,
             modelButtons: composerModelButtons)
         .frame(maxWidth: ChatTimelineMetrics.maximumContentWidth)
         .frame(maxWidth: .infinity)
@@ -3215,6 +3228,18 @@ struct AgentChatSurfaceView: View {
         console.hostStatuses[agent.hostID] == .connected
     }
 
+    private var composerSendTo: AgentComposerSendTo? {
+        guard console.capabilities(for: agent.hostID).composerSend else { return nil }
+        let sender = agent
+        return AgentComposerSendTo(
+            targets: console.sendToTargets(for: sender),
+            send: { [console] text, target in
+                try await console.sendToAgent(text, from: sender, to: target.id)
+            },
+            open: { id in onSwitch(id) },
+            offersMentions: chat?.agySwarm == nil)
+    }
+
     private var composerModelButtons: AgentComposerModelButtons? {
         switch program {
         case .pi, .omp: piModelButtons
@@ -3717,6 +3742,8 @@ private struct ComposerChromeKey: Equatable, Sendable {
     var supportsCommandMode: Bool
     var sideChatAvailability: ChatSideQuestionRules.Availability
     var composerButtons: ComposerButtonLayout
+    var sendToTargets: [SendToTarget]
+    var offersMentions: Bool
 }
 
 private struct ChatFloatingTimelineControlsOverlay: View {

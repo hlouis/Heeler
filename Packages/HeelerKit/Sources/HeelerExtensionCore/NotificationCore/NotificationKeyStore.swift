@@ -42,12 +42,12 @@ package struct NotificationKeyStore: Sendable {
     /// app groups in `kSecAttrAccessGroup` without the team prefix), granted
     /// to the app and both extensions by their entitlements. Each bundle's
     /// Info.plist carries it as `HeelerAppGroup`, from the `HEELER_APP_GROUP`
-    /// build setting in `Config/Base.xcconfig`.
+    /// build setting in `Configs/Signing.xcconfig`.
     package static let sharedAccessGroup: String = {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "HeelerAppGroup") as? String,
               !group.isEmpty
         else {
-            fatalError("Info.plist lacks HeelerAppGroup; see Config/Base.xcconfig")
+            fatalError("Info.plist lacks HeelerAppGroup; see Configs/Signing.xcconfig")
         }
         return group
     }()
