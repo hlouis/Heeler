@@ -97,6 +97,7 @@ public final class SSHSFTPClient: Sendable {
         at path: String,
         offset: UInt64,
         maxBytes: Int,
+        bytesInFlight: Int? = nil,
         skipFileSize: Bool = false,
         timeout: Duration
     ) async throws -> SSHSFTPFileSlice {
@@ -105,6 +106,7 @@ public final class SSHSFTPClient: Sendable {
             path: path,
             offset: offset,
             maxBytes: maxBytes,
+            bytesInFlight: bytesInFlight,
             skipFileSize: skipFileSize,
             timeout: timeout)
     }
@@ -263,6 +265,23 @@ public final class SSHSFTPFile: Sendable {
             fileID: fileID,
             data: data,
             timeout: timeout,
+            onProgress: onProgress)
+    }
+
+    public func writeStream(
+        expectedBytes: Int64? = nil,
+        timeout: Duration,
+        maximumDuration: Duration? = nil,
+        nextChunk: @escaping @Sendable () async throws -> Data?,
+        onProgress: (@Sendable (Int) async -> Void)? = nil
+    ) async throws {
+        try await driver.writeSFTPFileStream(
+            sftpID: sftpID,
+            fileID: fileID,
+            expectedBytes: expectedBytes,
+            timeout: timeout,
+            maximumDuration: maximumDuration,
+            nextChunk: nextChunk,
             onProgress: onProgress)
     }
 

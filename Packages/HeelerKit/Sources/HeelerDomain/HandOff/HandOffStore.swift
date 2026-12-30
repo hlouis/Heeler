@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import HeelerChatCore
 import HeelerCore
 
 /// How the Agent that gets a Hand Off is asked to use it.
@@ -286,7 +287,8 @@ extension ConsoleStore {
         let path: String?
         switch conversation.phase {
         case .locating:
-            throw HandOffError.notRead
+            guard !conversation.transcript.entries.isEmpty else { throw HandOffError.notRead }
+            path = nil
         case .unavailable(let reason):
             // Messages Chat still shows from an earlier read are worth handing off.
             guard !conversation.transcript.entries.isEmpty else {
@@ -294,7 +296,7 @@ extension ConsoleStore {
             }
             path = nil
         case .following(let followed):
-            path = followed
+            path = GrokStoreLocator.isStore(followed) ? nil : followed
         }
         return HandOffSource(
             agentName: agent.agent.displayName,

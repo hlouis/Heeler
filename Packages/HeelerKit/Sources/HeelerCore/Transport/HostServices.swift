@@ -100,7 +100,7 @@ package protocol HarnessConfigFileAccess: Sendable {
 /// `Transport` refines this for Herdr TUI; herdr-core code depends on it
 /// without going through `Transport` (ADR 0032). Its gh runs are
 /// `GitHubHostCLI`'s (ADR 0065).
-package protocol HostServices: HarnessConfigFileAccess, HostFileHeadAndTailReading, OpenCodeReading, HostProjectReading, HostWorktreeAccess, GitHubHostCLI, DroidChatHookHost, DroidForegroundReading, DevinChatReading, AmpChatHost, HostSystemMetricsReading {
+package protocol HostServices: HarnessConfigFileAccess, HostFileHeadAndTailReading, OpenCodeReading, GrokStoreReading, HostProjectReading, HostWorktreeAccess, GitHubHostCLI, DroidChatHookHost, DroidForegroundReading, DevinChatReading, AmpChatHost, HostSystemMetricsReading {
     /// Stages one normalized app-owned image in private Host temporary
     /// storage. Concrete transports own destination selection, restrictive
     /// permissions, partial-file handling, and atomic completion (ADR 0006).
@@ -122,9 +122,13 @@ package protocol HostServices: HarnessConfigFileAccess, HostFileHeadAndTailReadi
 
     func runPiQuestionAnswer(_ script: Data) async throws -> String
 
+    func runAgyMemberScript(_ script: Data, isAnswer: Bool) async throws -> String
+
     func runAgentMessage(_ script: Data) async throws -> String
 
     func runPiModelBridge(_ script: Data) async throws -> String
+
+    func handOffFile(_ handoff: HostFileHandoff) async throws -> HostFileHandoff.Outcome
 
     func openWebSocket(socketPath: String) async throws -> any HostWebSocket
 
@@ -163,6 +167,8 @@ package protocol HostServices: HarnessConfigFileAccess, HostFileHeadAndTailReadi
     func scanConversations(_ request: HostConversationScan.Request) async throws -> HostConversationScan.Listing
 
     func skimTranscript(_ request: HostTranscriptSkim.Request) async throws -> HostTranscriptSkim.Page
+
+    func scanSwarm(_ request: HostSwarmScan.Request) async throws -> HostSwarmScan.Page
 
     /// Replaces one Host text file only while it still holds `expected`, or while
     /// there is none when `expected` is nil, and otherwise throws
@@ -214,11 +220,19 @@ package extension HostServices {
         throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat"))
     }
 
+    func runAgyMemberScript(_ script: Data, isAnswer: Bool) async throws -> String {
+        throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat"))
+    }
+
     func runAgentMessage(_ script: Data) async throws -> String {
         throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat"))
     }
 
     func runPiModelBridge(_ script: Data) async throws -> String {
+        throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat"))
+    }
+
+    func handOffFile(_ handoff: HostFileHandoff) async throws -> HostFileHandoff.Outcome {
         throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat"))
     }
 
@@ -277,6 +291,10 @@ package extension HostServices {
     }
 
     func skimTranscript(_ request: HostTranscriptSkim.Request) async throws -> HostTranscriptSkim.Page {
+        throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat"))
+    }
+
+    func scanSwarm(_ request: HostSwarmScan.Request) async throws -> HostSwarmScan.Page {
         throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat"))
     }
 

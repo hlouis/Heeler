@@ -166,19 +166,8 @@ package struct ChatSendProfile: Sendable {
     /// The program's own refusal of the draft without its invisible
     /// characters (`clean`) and of that text trimmed, checked after the
     /// shared rules and the exit words.
-    package var refusal: @Sendable (_ clean: String, _ trimmed: String) -> ComposerRefusal?
-    /// How the input box takes each menu command.
-    package var submission: @Sendable (ChatCommand) -> ChatCommandSubmission
-
-    package init(
-        exitWords: Set<String>,
-        refusal: @escaping @Sendable (_ clean: String, _ trimmed: String) -> ComposerRefusal? = { _, _ in nil },
-        submission: @escaping @Sendable (ChatCommand) -> ChatCommandSubmission = { _ in .trailingSpace }
-    ) {
-        self.exitWords = exitWords
-        self.refusal = refusal
-        self.submission = submission
-    }
+    package var refusal: @Sendable (_ clean: String, _ trimmed: String) -> ComposerRefusal? = { _, _ in nil }
+    package var submission: @Sendable (ChatCommand) -> ChatCommandSubmission = { _ in .trailingSpace }
 
     package static func standard(for program: ChatProgram) -> ChatSendProfile {
         switch program {
@@ -203,12 +192,9 @@ package struct ChatSendProfile: Sendable {
                         return .commandUnavailable(
                             String(localized: "Describe what the swarm should work on after /swarm."))
                     }
-                    if lower == "/swarm board" || lower.hasPrefix("/swarm board ") {
+                    if ChatSendRules.opensSwarmBoard(trimmed) {
                         return .commandUnavailable(
-                            String(
-                                localized:
-                                    "Open the Swarm bar above the input box to view the board in Chat, or use the terminal for /swarm board."
-                            ))
+                            String(localized: "This conversation has no swarm yet. Describe a task after /swarm to start one."))
                     }
                     return nil
                 })
@@ -293,6 +279,11 @@ package struct ChatSendRules: Sendable {
         self.commands = commands
         self.profile = profile
         self.sideChatAvailability = sideChatAvailability
+    }
+
+    package static func opensSwarmBoard(_ draft: String) -> Bool {
+        let words = removingInvisibles(draft).lowercased().split(whereSeparator: \.isWhitespace)
+        return words.count >= 2 && words[0] == "/swarm" && words[1] == "board"
     }
 
     package enum Reading: Equatable {

@@ -1,0 +1,109 @@
+<!-- Translated from docs/guides/agents-and-terminals.md at ef8b6b0da -->
+# 浏览 Agents 与 Terminals
+
+Heeler 的 **Agent** 和 **终端** 标签页汇总了所有 Host 上运行的任务。你可以分组、筛选、搜索、置顶重要项，也可以打开 **总览** 一览所有实时画面。
+
+## Agents
+
+**Agent** 按处理优先级列出所有编程 Agent：**待处理** 和 **错误** 排在最前，随后是 **已完成**、**工作中** 和 **空闲**。滚动列表时顺序保持稳定，不会跳动。
+
+每一行左侧是程序图标和状态环：**工作中** 为旋转的开口环，**已完成**、**待处理**、**错误** 为彩色闭合环，**空闲** 为灰色细环。右侧展示的字段可在 **设置 > Agent 列表字段** 中按 Host 自定义，例如标题、Workspace、Host 和代码改动行数（`+48 −3`）。
+
+- 轻点一行，在 [Chat](chat.md#打开-chat) 或实时终端中打开该 Agent。
+- 向右轻扫置顶，向左轻扫 **关闭**。
+- 长按可使用 **置顶 Agent**、**收藏对话**、**重命名**、**重命名标签页**、**新建 Agent**、[**交接**](chat.md#把工作交给另一个-agent)、**移到工作区**、**拷贝窗格 ID** 及关闭操作。具体可用项取决于 Host 后端与系统支持。
+
+## 整理列表
+
+两个标签页各自记住顶部的视图设置，勾选的 Host 筛选则同时对两个标签页生效。
+
+- **筛选 Agent**（圆圈内三条横线）按 Host 与状态筛选，轻点 **所有主机** 和 **全部状态** 可恢复全部；有多台 Host 时，**终端** 中对应按钮为 **按主机筛选**。
+- 分组按钮可在 **全部 Agent**、**按主机**、**按工作区**（每个 Workspace 一张卡片，同一仓库的 worktree 归在同一张卡内）与 [**按分组**](#按分组浏览) 之间切换。轻点 Host 或 Workspace 标题可折叠。
+- **+** 可选择 **新建 Agent**、**新建终端**，或在 macOS 和 Linux Host 上打开 [**恢复**](chat.md#恢复对话)。
+- 下拉列表即可呼出 **搜索 Agent** 或 **搜索终端**。
+
+| 分组菜单 | By Workspace |
+| --- | --- |
+| <a href="../images/agents/grouping-menu.png"><img src="../images/agents/grouping-menu.png" width="260" alt="Agents 列表，分组菜单已打开，列出 All Agents、By Host、By Workspace 和 By Group"></a> | <a href="../images/agents/by-workspace.png"><img src="../images/agents/by-workspace.png" width="260" alt="按 By Workspace 分组的 Agents，每个 Workspace 一张卡片，显示其中的 Agent、Host 和改动的行数"></a> |
+
+## 按分组浏览
+
+在分组按钮中选择 **按分组**（Heeler 0.1.31+），每次只看一个 Workspace。左侧边栏按 Host 列出所有 Workspace，右侧页面显示当前打开的那个，其中的 Agent 和终端按主检出目录与各个 worktree 分段排列。
+
+| 一个 Workspace | 显示名称 |
+| --- | --- |
+| <a href="../images/agents/by-group.png"><img src="../images/agents/by-group.png" width="260" alt="By Group 视图，左侧是 Workspace 边栏，右侧是当前 Workspace 的 Agent 和终端"></a> | <a href="../images/agents/by-group-names.png"><img src="../images/agents/by-group-names.png" width="260" alt="展开后的 Workspace 边栏，显示每个 Workspace 的名称和状态"></a> |
+
+- 轻点图标打开对应的 Workspace，也可以把页面拉过顶部或底部，切换到相邻的一个。**全部** 列出全部 Agent。
+- 在边栏或页面空白处向右轻扫可显示名称，向左轻扫收起。
+- 把一个图标拖到另一个上即可建立分组，也可以轻点 **新建分组**。轻点分组可折叠，长按可编辑或删除。
+- 轻点检出目录旁的 **+**，在该处 **新建 Agent** 或 **新建终端**；主检出目录还可以 **新建工作树…**。
+- Heeler 会自动查找仓库自带的图标。长按图标并轻点 **选择图标…**，可换成其他图片。
+- 在 iPhone 上，标签栏会收成边栏底部的一个按钮，轻点即可切换标签页。
+
+## Overview
+
+在任一标签页轻点 **总览**（四个方块图标），即可查看所有 Agent 与终端的实时缩略图网格，每几秒自动刷新。
+
+<a href="../images/agents/overview.png"><img src="../images/agents/overview.png" width="300" alt="设为 Agents 的 Overview，一组实时预览，每个预览带有 Chat 标记以及 Agent 的标题、状态和程序"></a>
+
+- 顶部可在 **全部**、**Agent** 和 **终端** 之间切换；列表中的筛选与搜索条件同样生效。
+- 每张预览下方显示名称、状态或运行中的命令，带 **对话** 标记的会在 Chat 中打开。
+- 轻点预览即可进入，轻点 **关闭**（**✕**）返回；从 **终端** 进入时，**+** 可 **新建终端**。
+
+## 置顶重要的项目
+
+置顶项会固定在列表最上方，每台 iPhone 或 iPad 独立保存。
+
+| 置顶方式 | 操作位置 | 效果 |
+| --- | --- | --- |
+| **置顶 Agent** | 向右轻扫或长按某个 Agent。 | 在列表和 [Live Activity](notifications.md#live-activity) 中始终排在未置顶 Agent 之前。 |
+| **置顶工作区** | 在 **终端** 或 **按工作区** 视图中向右轻扫或长按 Workspace 标题；在 **按分组** 中长按图标。 | 在两个标签页中都将该 Workspace 置顶。 |
+| **置顶终端** | 长按某个终端。 | 将该终端置顶至所属 Workspace 顶部，并把该 Workspace 提至未置顶项之前。 |
+
+重复相同操作即可取消置顶。
+
+## Terminals
+
+**终端** 列出非 Agent 的 Shell 与命令行程序，默认 **按工作区** 分组，也可切换为 **按主机**、**按分组** 或 **全部终端**。
+
+- 每行显示终端名称、当前目录与运行中的命令。
+- 轻点进入终端，左滑 **关闭**，长按可使用后端支持的 **置顶终端**、**置顶工作区**、**拷贝路径**、**重命名标签页** 和 **移到工作区**。
+- 卡片底部的 **新建终端** 会直接在该 Workspace 新开 Shell；顶部的 **+** 允许先选择 Host 和 Workspace。
+
+<details>
+<summary>各后端的 Workspace、Tab 与 Pane 对应关系</summary>
+
+Heeler 将每台 Host 统一组织为 Workspace、Tab 和 Pane，各后端对应如下：
+
+| 后端 | Workspace | Tab | Pane |
+| --- | --- | --- | --- |
+| [Herdr TUI](herdr-tui.md) | Herdr Workspace | Herdr Tab | Herdr Pane |
+| [Herdr Core](herdr-core.md) | 目录或 Git 检出目录（或 Herdr 桌面端 space） | Herdr 桌面端 space 中的 Tab | Core Terminal |
+| [Tmux](tmux.md) | Tmux Session | Tmux Window | Tmux Pane |
+| [Rex](rex.md) | Rex Session | Rex Window | Rex Block |
+
+</details>
+
+## 在 iPad 上
+
+在 **设置 > 外观** 的 **iPad** 下选择 **布局**：
+
+- **侧边栏**（默认）：将列表常驻在所打开 Agent 或终端的侧边。轻点列表顶部名称可切换 **Agent** 与 **终端**，底部放置 **主机**、**设置**、筛选、分组与 **总览**。
+- **全屏**：保留底部标签栏，以多列卡片排布列表并全屏打开内容。卡片不支持轻扫，置顶和关闭请使用长按菜单。
+
+长按 Agent 可选择 **在新窗口中打开**（Rex Host 除外）。窄窗口布局与 iPhone 一致。更多界面与用法见 [Heeler on iPad](https://heelerapp.com/ipad)。
+
+## 通过链接打开
+
+可以使用 `heeler://agent` 链接从其他应用或快捷指令直接打开指定 Agent 或 Console：
+
+```text
+heeler://agent?host=my-mac&session=work&pane=w1%3Ap1
+```
+
+- `host`：已保存 Host 的地址或名称（不区分大小写）。
+- `session`：可选的后端会话或套接字名称。使用默认会话或套接字时省略；在 **Rex** 上也应省略（每台 Host 只有一个 Rex 服务端，没有顶层服务端会话或套接字选择器，且 Rex 会话 ID 已包含在 `pane` 中）。
+- `pane`：可选的窗格 ID（省略则直接打开 Console）。各参数值须使用百分号编码，空格写成 `%20` 而不是 `+`。
+
+Heeler 会按 `pane` 格式路由：Tmux 窗格 ID（`%` 加数字）仅匹配 Tmux Host（此时 `session` 为 Tmux 套接字名）；Rex 窗格 ID（`<session id>/<block id>`）仅匹配 Rex Host 且省略 `session`；其他窗格 ID 先匹配 Herdr TUI Host，无匹配时再查找 Herdr Core Host（此时 `session` 为 Herdr TUI 或 Herdr Core 会话名）。匹配不到已保存 Host 或匹配到多个时，链接会打开 Console。

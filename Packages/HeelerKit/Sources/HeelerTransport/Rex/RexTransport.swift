@@ -95,11 +95,6 @@ extension RexTransport {
     package func abandon() async {
         await close()
     }
-
-    /// Replaces the control link, resuming its client.
-    package func reconnectControl() async throws -> RexControlLink {
-        try await reconnectControl(resuming: true)
-    }
 }
 
 package struct RexHostHelperConnection: HostHelperConnection {
@@ -109,16 +104,6 @@ package struct RexHostHelperConnection: HostHelperConnection {
 
     package func close() async throws {
         await transport.close()
-    }
-
-    package init(
-        transport: any RexTransport,
-        hostServices: any HostServices,
-        hostHelperHost: any HostHelperHost
-    ) {
-        self.transport = transport
-        self.hostServices = hostServices
-        self.hostHelperHost = hostHelperHost
     }
 }
 
@@ -137,7 +122,7 @@ package struct RexHostHelperConnection: HostHelperConnection {
 /// waits on other reads and on stagings (`RexHostStaging`) only. Rex's links
 /// are direct-streamlocal channels, which sshd's `MaxSessions` does not
 /// count (rex-compatibility.md).
-package protocol RexHostReads: HostFileHeadAndTailReading, OpenCodeReading, DroidForegroundReading, DevinChatReading {
+package protocol RexHostReads: HostFileHeadAndTailReading, OpenCodeReading, GrokStoreReading, DroidForegroundReading, DevinChatReading {
     /// A range of a session file, on the SFTP channel Chat keeps open.
     func readFileSlice(_ range: RemoteFileRange) async throws -> RemoteFileSlice
     func readHostFileRange(_ range: RemoteFileRange) async throws -> RemoteFileSlice
@@ -148,6 +133,7 @@ package protocol RexHostReads: HostFileHeadAndTailReading, OpenCodeReading, Droi
     func readProcesses(_ request: HostProcessReader.Request) async throws -> [String: HostProcessReader.Facts]
     func scanConversations(_ request: HostConversationScan.Request) async throws -> HostConversationScan.Listing
     func skimTranscript(_ request: HostTranscriptSkim.Request) async throws -> HostTranscriptSkim.Page
+    func scanSwarm(_ request: HostSwarmScan.Request) async throws -> HostSwarmScan.Page
 }
 
 extension RexHostReads {
@@ -156,6 +142,10 @@ extension RexHostReads {
     }
 
     package func skimTranscript(_ request: HostTranscriptSkim.Request) async throws -> HostTranscriptSkim.Page {
+        throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat"))
+    }
+
+    package func scanSwarm(_ request: HostSwarmScan.Request) async throws -> HostSwarmScan.Page {
         throw TransportError.hostFeatureUnavailable(feature: String(localized: "Chat"))
     }
 }
@@ -201,6 +191,8 @@ package protocol RexHostExtensionPlacing: DroidChatHookHost, HarnessConfigFileAc
     func placeHeelersExtension(_ contents: Data, inFolder folder: String) async throws
 
     func runOpenCodeVersionScript(_ script: Data) async throws -> GitExecResult
+
+    func runOpenCodeVersionCommand(_ command: String) async throws -> GitExecResult
 }
 
 extension RexHostExtensionPlacing {
@@ -221,6 +213,10 @@ extension RexHostExtensionPlacing {
     }
 
     package func runOpenCodeVersionScript(_ script: Data) async throws -> GitExecResult {
+        throw TransportError.hostFeatureUnavailable(feature: String(localized: "Editing Host files"))
+    }
+
+    package func runOpenCodeVersionCommand(_ command: String) async throws -> GitExecResult {
         throw TransportError.hostFeatureUnavailable(feature: String(localized: "Editing Host files"))
     }
 }
@@ -575,6 +571,10 @@ private struct RexReadsOnly: RexHostReads {
         try await connection.queryOpenCode(query)
     }
 
+    package func queryGrokStore(_ query: GrokStoreQuery) async throws -> GrokStoreQueryResponse {
+        try await connection.queryGrokStore(query)
+    }
+
     package func queryDevin(_ query: DevinSessionQuery) async throws -> DevinSessionPage {
         try await connection.queryDevin(query)
     }
@@ -595,6 +595,10 @@ private struct RexReadsOnly: RexHostReads {
 
     package func skimTranscript(_ request: HostTranscriptSkim.Request) async throws -> HostTranscriptSkim.Page {
         try await connection.skimTranscript(request)
+    }
+
+    package func scanSwarm(_ request: HostSwarmScan.Request) async throws -> HostSwarmScan.Page {
+        try await connection.scanSwarm(request)
     }
 }
 
@@ -659,6 +663,10 @@ private struct RexExtensionPlacingOnly: RexHostExtensionPlacing {
 
     package func runOpenCodeVersionScript(_ script: Data) async throws -> GitExecResult {
         try await connection.runOpenCodeVersionScript(script)
+    }
+
+    package func runOpenCodeVersionCommand(_ command: String) async throws -> GitExecResult {
+        try await connection.runOpenCodeVersionCommand(command)
     }
 }
 
